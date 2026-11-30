@@ -37,7 +37,8 @@ static auto fast_l2norm  = []( const auto& x){ return sqrt( dg::blas1::reduce(
 static auto i_control = []( auto dt, auto eps, unsigned embedded_order, unsigned)
 {
     using value_type = std::decay_t<decltype(dt[0])>;
-    return dt[0]*pow( eps[0], -1./(value_type)embedded_order);
+    value_type factor = pow( eps[0], value_type(-1)/(value_type)embedded_order);
+    return dt[0]*factor;
 };
 ///\f$ h_{n+1}= h_n \epsilon_n^{-0.8/p}\epsilon_{n-1}^{0.31/p}\f$
 static auto pi_control = []( auto dt, auto eps, unsigned embedded_order, unsigned order)

@@ -63,15 +63,6 @@ TEST_CASE( "Runge Kutta")
         yp[1] = -2.*damping*omega_0*y[1] - omega_0*omega_0*y[0]
                 + sin(omega_drive*t);
     };
-    auto solve = [=]( double alpha, double t, std::array<double,2>& y,
-            const std::array<double,2>& yp)
-    {
-        // y - alpha RHS( t, y) = rho
-        // can be solved analytically
-        y[1] = ( yp[1] + alpha*sin(omega_drive*t) - alpha*omega_0*omega_0*yp[0])/
-               (1.+2.*alpha*damping*omega_0+alpha*alpha*omega_0*omega_0);
-        y[0] = yp[0] + alpha*y[1];
-    };
     SECTION( "Runge-Kutta-4-4")
     {
         //![function]
@@ -88,6 +79,112 @@ TEST_CASE( "Runge Kutta")
         CHECK( err < 1e-7);
     }
     //![doxygen]
+}
+
+// The damped driven harmonic oscillator in precision real_type
+template<class real_type>
+struct Oscillator
+{
+    real_type damping = 0.2, omega_0 = 1.0, omega_drive = 0.9;
+    void operator()( real_type t, const std::array<real_type,2>& y, std::array<real_type,2>& yp) const
+    {
+        yp[0] = y[1];
+        yp[1] = -2*damping*omega_0*y[1] - omega_0*omega_0*y[0]
+                + sin(omega_drive*t);
+    }
+    // y - alpha RHS( t, y) = rho can be solved analytically
+    void operator()( real_type alpha, real_type t, std::array<real_type,2>& y,
+            const std::array<real_type,2>& yp) const
+    {
+        y[1] = ( yp[1] + alpha*sin(omega_drive*t) - alpha*omega_0*omega_0*yp[0])/
+               (1+2*alpha*damping*omega_0+alpha*alpha*omega_0*omega_0);
+        y[0] = yp[0] + alpha*y[1];
+    }
+};
+
+// Integrate the oscillator from t=0 to t=1 with N steps in precision real_type and
+// return the result in double
+enum class Integrator { explicit_rk, shu_osher, implicit_rk};
+template<class real_type>
+static std::array<double,2> integrate( Integrator method, std::string name,
+    unsigned N)
+{
+    using Vec = std::array<real_type,2>;
+    Oscillator<real_type> ode;
+    const real_type t_start = 0, t_end = 1;
+    std::array<double,2> start = solution( t_start, ode.damping, ode.omega_0,
+            ode.omega_drive);
+    Vec u = { (real_type)start[0], (real_type)start[1]}, u1(u);
+    const real_type dt = (t_end-t_start)/(real_type)N;
+    if( method == Integrator::explicit_rk)
+        dg::SinglestepTimeloop<Vec>( dg::RungeKutta<Vec>( name, u), ode
+            ).integrate_steps( t_start, u, t_end, u1, N);
+    else if( method == Integrator::shu_osher)
+    {
+        dg::IdentityFilter id;
+        dg::SinglestepTimeloop<Vec>( dg::ShuOsher<Vec>( name, u),
+            std::tie(ode,id), dt).integrate( t_start, u, t_end, u1);
+    }
+    else
+    {
+        dg::SinglestepTimeloop<Vec> odeint( dg::ImplicitRungeKutta<Vec>( name, u),
+            std::tie(ode,ode), dt);
+        // Test integrate at least
+        unsigned maxout = 3;
+        real_type deltaT = (t_end-t_start)/(real_type)maxout;
+        real_type time = t_start;
+        for( unsigned i=1; i<=maxout; i++)
+            odeint.integrate( time, u1, t_start + i*deltaT, u1,
+                i<maxout ? dg::to::at_least :  dg::to::exact);
+    }
+    return { u1[0], u1[1]};
+}
+
+// In double check the convergence order of the method, in float check that
+// the result differs from the double result only by round-off
+template<class real_type>
+static void check_method( Integrator method, std::string name,
+    std::vector<unsigned> NTs, unsigned expected, bool larger_ok, double eps)
+{
+    if constexpr( std::is_same_v<real_type,double>)
+    {
+        Oscillator<double> ode;
+        std::array<double,2> sol = solution( 1., ode.damping, ode.omega_0,
+                ode.omega_drive);
+        std::vector<double> err(NTs.size());
+        for( unsigned k = 0; k<NTs.size(); k++)
+        {
+            std::array<double,2> u1 = integrate<double>( method, name, NTs[k]);
+            dg::blas1::axpby( 1., sol , -1., u1);
+            err[k] = sqrt(dg::blas1::dot( u1, u1));
+        }
+        double order = log( err[0]/err[1])/log( (double)NTs[1]/(double)NTs[0]);
+        INFO("Norm of error in "<<std::setw(24) <<name<<"\t"<<err[1]<<" order "
+            <<order<<" expected "<<expected);
+        if( larger_ok)
+            CHECK( (expected - order)/double(expected) < eps);
+        else
+            CHECK( fabs( (order - expected)/double(expected)) < eps);
+    }
+    else
+    {
+        std::array<double,2> ud = integrate<double>( method, name, NTs[1]);
+        std::array<double,2> uf = integrate<real_type>( method, name, NTs[1]);
+        dg::blas1::axpby( 1., ud , -1., uf);
+        double diff = sqrt(dg::blas1::dot( uf, uf));
+        INFO("Difference to double in "<<std::setw(24) <<name<<"\t"<<diff);
+        // The large, cancelling coefficients of Verner-9-5-6 (b_6 = -176,
+        // b_7 = 172) amplify the round-off error
+        CHECK( diff < (name == "Verner-9-5-6" ? 1e-3 : 3e-5));
+    }
+}
+
+TEMPLATE_TEST_CASE( "Runge Kutta methods", "", double, float)
+{
+    INFO( "Test Runge Kutta methods at the example of the damped driven"
+        <<" harmonic oscillator");
+    using real_type = TestType;
+    using Vec = std::array<real_type,2>;
     SECTION( "Explicit Methods ")
     {
         auto name = GENERATE( as<std::string>{},
@@ -122,32 +219,18 @@ TEST_CASE( "Runge Kutta")
             "Dormand-Prince-13-7-8",
             "Feagin-17-8-10"
         );
-        auto b = dg::create::tableau<double>(name);
+        auto b = dg::create::tableau<real_type>(name);
         std::vector<unsigned> NTs = {4,8};
         if( b.order() == 1)
             NTs = {40, 80};
         if( b.order() > 5)
             NTs = {2,4};
-        std::vector<double> err(NTs.size());
-        for( unsigned k = 0; k<NTs.size(); k++)
-        {
-            unsigned N = NTs[k];
-            u = solution(t_start, damping, omega_0, omega_drive);
-            std::array<double, 2> u1(u), sol = solution(t_end, damping, omega_0,
-                    omega_drive);
-            dg::SinglestepTimeloop<std::array<double,2>>(
-                    dg::RungeKutta<std::array<double,2>>( name, u), rhs
-                    ).integrate_steps( t_start, u, t_end, u1, N);
-            dg::blas1::axpby( 1., sol , -1., u1);
-            err[k] = sqrt(dg::blas1::dot( u1, u1));
-        }
-        double order = log( err[0]/err[1])/log( (double)NTs[1]/(double)NTs[0]);
-        INFO("Norm of error in "<<std::setw(24) <<name<<"\t"<<err[1]<<" order "
-            <<order<<" expected "<<b.order()<<" "<<(b.isFsal()?" (fsal)" : ""));
+        INFO( (b.isFsal()?" (fsal)" : ""));
         // The order is allowed to be larger than expected...
         // So that Feagin-17-8-10, Verner-9-5-6 and Tsitouras11-7-4-5 pass ...
-        CHECK( (b.order()  - order)/double(b.order()) < 0.014);
-        dg::ERKStep<std::array<double,2>> erk( name, u);
+        check_method<real_type>( Integrator::explicit_rk, name, NTs, b.order(),
+            true, 0.014);
+        dg::ERKStep<Vec> erk( name, Vec{});
         CHECK( erk.order() == b.order());
         CHECK( erk.embedded_order() == b.embedded_order());
     }
@@ -160,28 +243,9 @@ TEST_CASE( "Runge Kutta")
             "SSPRK-5-3",
             "SSPRK-5-4"
         );
-        auto b = dg::create::tableau<double>(name);
-        std::vector<unsigned> NTs = {4,8};
-        if( b.order() > 5)
-            NTs = {2,4};
-        std::vector<double> err(NTs.size());
-        for( unsigned k = 0; k<NTs.size(); k++)
-        {
-            unsigned N = NTs[k];
-            u = solution(t_start, damping, omega_0, omega_drive);
-            std::array<double, 2> u1(u), sol = solution(t_end, damping, omega_0, omega_drive);
-            dg::ShuOsher<std::array<double,2>> rk( name, u);
-            dg::IdentityFilter id;
-            const double dt = (t_end-t_start)/(double)N;
-            dg::SinglestepTimeloop<std::array<double,2>>( rk, std::tie(rhs,id),
-                    dt).integrate( t_start, u, t_end, u1);
-            dg::blas1::axpby( 1., sol , -1., u1);
-            err[k] = sqrt(dg::blas1::dot( u1, u1));
-        }
-        double order = log( err[0]/err[1])/log( (double)NTs[1]/(double)NTs[0]);
-        INFO("Norm of error in "<<std::setw(24) <<name<<"\t"<<err[1]<<" order "
-            <<order<<" expected "<<b.order());
-        CHECK( fabs( (order  - b.order())/double(b.order())) < 0.012);
+        auto b = dg::create::tableau<real_type>(name);
+        check_method<real_type>( Integrator::shu_osher, name, {4,8}, b.order(),
+            false, 0.012);
     }
     SECTION("Implicit Methods")
     {
@@ -207,39 +271,15 @@ TEST_CASE( "Runge Kutta")
             "ARK-8-4-5 (implicit)",
             "Sanchez-7-6"
         );
-        auto b = dg::create::tableau<double>(name);
+        auto b = dg::create::tableau<real_type>(name);
         std::vector<unsigned> NTs = {15,20};
         if( b.order() == 1)
             NTs = {40, 80};
         if( b.order() > 5)
             NTs = {4,5};
-        std::vector<double> err(NTs.size());
-        for( unsigned k = 0; k<NTs.size(); k++)
-        {
-            const double dt_im = (t_end - t_start)/(double)NTs[k];
-            u = solution(t_start, damping, omega_0, omega_drive);
-            std::array<double, 2> u1(u), sol = solution(t_end, damping, omega_0,
-                    omega_drive);
-            dg::ImplicitRungeKutta<std::array<double,2>> irk( name, u);
-            dg::SinglestepTimeloop<std::array<double,2>> odeint( irk,
-                    std::tie(rhs,solve), dt_im);
-            // Test integrate at least
-            unsigned maxout = 3;
-            double deltaT = (t_end-t_start)/(double)maxout;
-            double time = t_start;
-            for( unsigned u=1; u<=maxout; u++)
-            {
-                odeint.integrate( time, u1, t_start + u*deltaT, u1,
-                    u<maxout ? dg::to::at_least :  dg::to::exact);
-            }
-            dg::blas1::axpby( 1., sol , -1., u1);
-            err[k] = sqrt(dg::blas1::dot( u1, u1));
-        }
-        double order = log( err[0]/err[1])/log( (double)NTs[1]/(double)NTs[0]);
-        INFO("Norm of error in "<<std::setw(24) <<name<<"\t"<<err[1]<<" order "
-            <<order<<" expected "<<b.order());
-        CHECK( fabs( (order  - b.order())/double(b.order())) < 0.012);
-        dg::DIRKStep<std::array<double,2>> dirk( name, u);
+        check_method<real_type>( Integrator::implicit_rk, name, NTs, b.order(),
+            false, 0.012);
+        dg::DIRKStep<Vec> dirk( name, Vec{});
         CHECK( dirk.order() == b.order());
         CHECK( dirk.embedded_order() == b.embedded_order());
     }
@@ -322,6 +362,39 @@ TEST_CASE( "Butcher tableaus")
                 INFO( "Condition "<<k);
                 CHECK( fabs( r[k]) < eps);
             }
+        }
+    }
+}
+
+TEST_CASE( "Butcher tableaus in float precision")
+{
+    // Every tableau exists in float and agrees with the double one
+    for( const auto& pair : dg::create::str2id)
+    {
+        INFO( "Tableau "<<pair.first);
+        dg::ButcherTableau<double> td;
+        dg::ButcherTableau<float> tf;
+        if( pair.first.find( "SSPRK") == 0)
+        {
+            td = dg::create::shuosher_tableau<double>( pair.second);
+            tf = dg::create::shuosher_tableau<float>( pair.second);
+        }
+        else
+        {
+            td = dg::create::tableau<double>( pair.second);
+            tf = dg::create::tableau<float>( pair.second);
+        }
+        unsigned s = td.num_stages();
+        REQUIRE( tf.num_stages() == s);
+        CHECK( tf.order() == td.order());
+        CHECK( tf.embedded_order() == td.embedded_order());
+        for( unsigned i=0; i<s; i++)
+        {
+            CHECK( fabs( tf.b(i) - td.b(i)) < 1e-6*(1+fabs(td.b(i))));
+            CHECK( fabs( tf.d(i) - td.d(i)) < 1e-6*(1+fabs(td.d(i))));
+            CHECK( fabs( tf.c(i) - td.c(i)) < 1e-6*(1+fabs(td.c(i))));
+            for( unsigned j=0; j<s; j++)
+                CHECK( fabs( tf.a(i,j) - td.a(i,j)) < 1e-6*(1+fabs(td.a(i,j))));
         }
     }
 }

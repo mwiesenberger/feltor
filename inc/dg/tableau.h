@@ -957,7 +957,7 @@ ButcherTableau<real_type> sdirk_2_1_2()
     real_type x = (2.-sqrt(2.))/2.;
     real_type data[] = {
   x , x , 0 ,
-  1.-x , 1.-2.*x , x,
+  1-x , 1-2*x , x,
   2 , 0.5 , 0.5,
   1 , 1 , 0
     };
@@ -1021,24 +1021,24 @@ template<class real_type>
 ButcherTableau<real_type> sanchez_3_3()
 {
     real_type a0 = 1.351207191959658;
-    real_type b[3] = {a0,a0,1.-2.*a0};
+    real_type b[3] = {a0,a0,1-2*a0};
     real_type a[3*3] = {
-        b[0]/2.,0,0,
-        b[0], b[1]/2., 0.,
-        b[0], b[1], b[2]/2.};
-    real_type c[3] = {b[0]/2.,b[0]+b[1]/2., b[0]+b[1]+b[2]/2.};
+        b[0]/2,0,0,
+        b[0], b[1]/2, 0.,
+        b[0], b[1], b[2]/2};
+    real_type c[3] = {b[0]/2,b[0]+b[1]/2, b[0]+b[1]+b[2]/2};
     return ButcherTableau<real_type>(3,3,a,b,c);
 }
 template<class real_type>
 ButcherTableau<real_type> sanchez_3_4()
 {
     real_type a0 = 1.351207191959658;
-    real_type b[3] = {a0,1-2.*a0,a0};
+    real_type b[3] = {a0,1-2*a0,a0};
     real_type a[3*3] = {
-        b[0]/2.,0,0,
-        b[0], b[1]/2., 0.,
-        b[0], b[1], b[2]/2.};
-    real_type c[3] = {b[0]/2.,b[0]+b[1]/2., b[0]+b[1]+b[2]/2.};
+        b[0]/2,0,0,
+        b[0], b[1]/2, 0.,
+        b[0], b[1], b[2]/2};
+    real_type c[3] = {b[0]/2,b[0]+b[1]/2, b[0]+b[1]+b[2]/2};
     return ButcherTableau<real_type>(3,4,a,b,c);
 
 }
@@ -1262,8 +1262,8 @@ template<class real_type>
 ShuOsherTableau<real_type> ssprk_2_2()
 {
     unsigned stages=2, order = 2;
-    std::vector<double> alpha_v = {1., 0.5, 0.5};
-    std::vector<double> beta_v = {1., 0., 0.5};
+    std::vector<real_type> alpha_v = {1., 0.5, 0.5};
+    std::vector<real_type> beta_v = {1., 0., 0.5};
     return ShuOsherTableau<real_type>( stages, order, alpha_v, beta_v);
 }
 template<class real_type>
@@ -1271,8 +1271,8 @@ ShuOsherTableau<real_type> ssprk_3_2()
 {
     //CFLL = 2 -> eff = 0.66
     unsigned stages=3, order = 2;
-    std::vector<double> alpha_v = {1., 0, 1., 1./3., 0, 2./3.};
-    std::vector<double> beta_v = {0.5, 0., 0.5, 0., 0., 1./3.};
+    std::vector<real_type> alpha_v = {1., 0, 1., 1./3., 0, 2./3.};
+    std::vector<real_type> beta_v = {0.5, 0., 0.5, 0., 0., 1./3.};
     return ShuOsherTableau<real_type>( stages, order, alpha_v, beta_v);
 }
 template<class real_type>
@@ -1280,8 +1280,8 @@ ShuOsherTableau<real_type> ssprk_3_3()
 {
     //CFL = 1 -> eff = 0.33
     unsigned stages=3, order = 3;
-    std::vector<double> alpha_v = {1.,3./4.,1./4.,1./3.,0.,2./3.};
-    std::vector<double> beta_v = {1., 0., 1./4.,0.,0.,2./3.};
+    std::vector<real_type> alpha_v = {1.,3./4.,1./4.,1./3.,0.,2./3.};
+    std::vector<real_type> beta_v = {1., 0., 1./4.,0.,0.,2./3.};
     return ShuOsherTableau<real_type>( stages, order, alpha_v, beta_v);
 }
 template<class real_type>
@@ -1290,10 +1290,10 @@ ShuOsherTableau<real_type> ssprk_5_3()
     //Ruuth 2005
     //CFL = 2.6 -> eff = 0.5
     unsigned stages=5, order = 3;
-    std::vector<double> alpha_v = {
+    std::vector<real_type> alpha_v = {
         1, 0, 1, 0.56656131914033, 0, 0.43343868085967, 0.09299483444413, 0.00002090369620, 0, 0.90698426185967, 0.00736132260920, 0.20127980325145, 0.00182955389682, 0, 0.78952932024253
     };
-    std::vector<double> beta_v = {
+    std::vector<real_type> beta_v = {
         0.37726891511710, 0, 0.37726891511710, 0, 0, 0.16352294089771, 0.00071997378654, 0, 0, 0.34217696850008, 0.00277719819460, 0.00001567934613, 0, 0, 0.29786487010104
     };
     return ShuOsherTableau<real_type>( stages, order, alpha_v, beta_v);
@@ -1305,10 +1305,10 @@ ShuOsherTableau<real_type> ssprk_5_4()
     //Spiteri & Ruuth 2005
     //CLM = 1.5 -> eff = 0.37 , better than 3_3
     unsigned stages=5, order = 4;
-    std::vector<double> alpha_v = {
+    std::vector<real_type> alpha_v = {
         1, 0.44437049406734, 0.55562950593266, 0.62010185138540, 0, 0.37989814861460, 0.17807995410773, 0, 0, 0.82192004589227, 0.00683325884039, 0, 0.51723167208978, 0.12759831133288, 0.34833675773694
     };
-    std::vector<double> beta_v = {
+    std::vector<real_type> beta_v = {
         0.39175222700392, 0, 0.36841059262959, 0, 0, 0.25189177424738, 0, 0, 0, 0.54497475021237, 0, 0, 0, 0.08460416338212, 0.22600748319395
     };
     return ShuOsherTableau<real_type>( stages, order, alpha_v, beta_v);
