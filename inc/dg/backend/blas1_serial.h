@@ -19,10 +19,7 @@ template<class Functor, class ...PointerOrValues>
 inline std::vector<int64_t> doDot_dispatch( SerialTag, int* status, unsigned size,
     Functor f, PointerOrValues ...xs)
 {
-    constexpr unsigned K = exblas::ValueTraits<exblas::get_result_type<Functor, PointerOrValues...>>::K;
-    std::vector<int64_t> h_superacc(K*exblas::BIN_COUNT);
-    exblas::exsum_cpu( size, &h_superacc[0], status, f, xs...);
-    return h_superacc;
+    return exblas::exsum_cpu( size, status, f, xs...);
 }
 
 template<class T>

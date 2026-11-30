@@ -217,7 +217,7 @@ inline void AddSuperaccs( int64_t* acc, int64_t* x, unsigned num_superacc)
 * (\c std::complex or \c thrust::complex). A \c float is the \c double
 * result converted to \c float. A complex number is made of the results of
 * two superaccumulators, the one of the real part first, as \c exsum_cpu, \c
-* exsum_omp and \c exsum_gpu write them.
+* exsum_omp and \c exsum_gpu return them.
 * @param accumulator a pointer to at least \c BIN_COUNT 64 bit integers on
 * the CPU (representing the superaccumulator), or \c 2*BIN_COUNT for complex
 * \c T (normalized on output)

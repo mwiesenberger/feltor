@@ -16,11 +16,13 @@
  *        Matthias Wiesenberger -- mattwi@fysik.dtu.dk
  */
 #pragma once
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 #include "accumulate.h"
 #include "ExSUM.FPE.hpp"
@@ -154,8 +156,16 @@ void ExSUMFPE_cpu(int N, int64_t* acc, bool* error, Functor f, PointerOrValues .
  * values of \c f, where the superaccumulator of the real part comes first
  * (contents are overwritten, the function does not allocate memory i.e. the
  * memory needs to be allocated **before** calling the function)
+ */
+/*!@class hide_status
  * @param status 0 indicates success, 1 indicates that a value of \c f was
  * NaN or Inf (which may be caused by NaN or Inf inputs to \c f)
+ */
+/*!@class hide_return_superacc
+ * @return the superaccumulator in host memory: \c exblas::BIN_COUNT (39)
+ * 64 bit integers for double and float values of \c f, or \c
+ * 2*exblas::BIN_COUNT for complex values, where the superaccumulator of the
+ * real part comes first
  */
 /*!@class hide_gpu_static_buffer
  * @attention The function uses a static buffer in device memory (and possibly
@@ -191,8 +201,7 @@ void ExSUMFPE_cpu(int N, int64_t* acc, bool* error, Functor f, PointerOrValues .
  * where \c return_type is \c float, \c double or a complex number of these (\c
  * std::complex or \c thrust::complex). float values in return_type are
  * converted to \c double when added to the superaccumulator.  \c f must be
- * callable on the device in use. If \c return_type is complex then
- * \c h_superacc must have room for 2 superaccumulators
+ * callable on the device in use.
  * @tparam PointerOrValues each must be a value \c T or a pointer <tt> T* </tt>
  * or <tt> const T* </tt> with T convertible to the respective argument type
  * of \c f. If it is a pointer type, then we iterate through the pointed data
@@ -206,17 +215,31 @@ void ExSUMFPE_cpu(int N, int64_t* acc, bool* error, Functor f, PointerOrValues .
 
 ///@brief Serial version of exact sum
 ///@copydoc hide_exsum
-///@copydoc hide_hostacc
+///@copydoc hide_status
+///@copydoc hide_return_superacc
 template<size_t NBFPE=8, class Functor, class ...PointerOrValues>
-void exsum_cpu(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs){
+std::vector<int64_t> exsum_cpu(unsigned size, int* status, Functor f, PointerOrValues ...xs){
     constexpr unsigned K = ValueTraits<get_result_type<Functor, PointerOrValues...>>::K;
     static_assert( K > 0, "The values of f must be float, double or complex numbers of these");
-    for( unsigned i=0; i<K*exblas::BIN_COUNT; i++)
-        h_superacc[i] = 0;
+    std::vector<int64_t> h_superacc( K*exblas::BIN_COUNT, 0);
     bool error = false;
-    cpu::ExSUMFPE_cpu<NBFPE>( (int)size, h_superacc, &error, f, xs...);
+    cpu::ExSUMFPE_cpu<NBFPE>( (int)size, h_superacc.data(), &error, f, xs...);
     *status = 0;
     if( error ) *status = 1;
+    return h_superacc;
+}
+
+/*!@brief Serial version of exact sum
+ * @deprecated Use the version that returns the superaccumulator
+ * @copydoc hide_exsum
+ * @copydoc hide_hostacc
+ * @copydoc hide_status
+ */
+template<size_t NBFPE=8, class Functor, class ...PointerOrValues>
+[[deprecated("Use the exsum_cpu that returns the superaccumulator")]]
+void exsum_cpu(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs){
+    std::vector<int64_t> acc = exsum_cpu<NBFPE>( size, status, f, xs...);
+    std::copy( acc.begin(), acc.end(), h_superacc);
 }
 
 }//namespace exblas

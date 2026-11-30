@@ -38,10 +38,7 @@ inline std::vector<int64_t> doDot_superacc( AnyScalarTag, int* status, Functor f
     const ContainerTypes& ...xs)
 {
     //all are scalars: the sum has a single term, so a small FPE suffices
-    constexpr unsigned K = exblas::ValueTraits<get_result_type<Functor, ContainerTypes...>>::K;
-    std::vector<int64_t> h_superacc(K*exblas::BIN_COUNT);
-    exblas::exsum_cpu<2>( 1, &h_superacc[0], status, f, xs...);
-    return h_superacc;
+    return exblas::exsum_cpu<2>( 1, status, f, xs...);
 }
 
 template< class Subroutine, class ContainerType, class ...ContainerTypes>

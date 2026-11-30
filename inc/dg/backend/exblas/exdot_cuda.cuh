@@ -17,6 +17,7 @@
  */
 #pragma once
 #include <algorithm>
+#include <vector>
 #include "thrust/device_vector.h"
 #include "../exceptions.h"
 #include "accumulate.cuh"
@@ -265,11 +266,12 @@ inline void finish_exdot( const HostResult* result, int64_t* h_superacc, unsigne
 
 ///@brief GPU version of exact sum
 ///@copydoc hide_exsum
-///@copydoc hide_hostacc
+///@copydoc hide_status
+///@copydoc hide_return_superacc
 ///@copydoc hide_gpu_static_buffer
 template<size_t NBFPE=3, class Functor, class ...PointerOrValues>
 __host__
-void exsum_gpu(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs)
+std::vector<int64_t> exsum_gpu(unsigned size, int* status, Functor f, PointerOrValues ...xs)
 {
     static const unsigned max_blocks = gpu::max_active_blocks( static_cast<void(*)(int64_t*, unsigned, volatile bool*, Functor, PointerOrValues...)>(
         gpu::ExDOT<NBFPE, gpu::WARP_COUNT, Functor, PointerOrValues...>),
@@ -283,7 +285,25 @@ void exsum_gpu(unsigned size, int64_t* h_superacc, int* status, Functor f, Point
     result->error = false;
     gpu::ExDOT<NBFPE, gpu::WARP_COUNT><<<blocks, gpu::EXDOT_BLOCK_THREADS>>>( d_PartialSuperaccs, size, &result->error, f, xs...);
     gpu::merge_partial_superaccs( d_PartialSuperaccs, blocks, result->superacc, K);
-    gpu::finish_exdot( result, h_superacc, K, status);
+    std::vector<int64_t> h_superacc( K*BIN_COUNT);
+    gpu::finish_exdot( result, h_superacc.data(), K, status);
+    return h_superacc;
+}
+
+/*!@brief GPU version of exact sum
+ * @deprecated Use the version that returns the superaccumulator
+ * @copydoc hide_exsum
+ * @copydoc hide_hostacc
+ * @copydoc hide_status
+ * @copydoc hide_gpu_static_buffer
+ */
+template<size_t NBFPE=3, class Functor, class ...PointerOrValues>
+[[deprecated("Use the exsum_gpu that returns the superaccumulator")]]
+__host__
+void exsum_gpu(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs)
+{
+    std::vector<int64_t> acc = exsum_gpu<NBFPE>( size, status, f, xs...);
+    std::copy( acc.begin(), acc.end(), h_superacc);
 }
 
 }//namespace exblas

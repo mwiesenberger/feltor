@@ -195,21 +195,35 @@ constexpr unsigned MIN_OMP_SIZE = 4096;
 
 ///@brief OpenMP parallel version of exact sum
 ///@copydoc hide_exsum
-///@copydoc hide_hostacc
+///@copydoc hide_status
+///@copydoc hide_return_superacc
 ///@note Sizes smaller than \c exblas::MIN_OMP_SIZE are summed serially with \c exsum_cpu
 template<size_t NBFPE=8, class Functor, class ...PointerOrValues>
-void exsum_omp(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs){
-    static_assert( ValueTraits<get_result_type<Functor, PointerOrValues...>>::K > 0,
-        "The values of f must be float, double or complex numbers of these");
+std::vector<int64_t> exsum_omp(unsigned size, int* status, Functor f, PointerOrValues ...xs){
+    constexpr unsigned K = ValueTraits<get_result_type<Functor, PointerOrValues...>>::K;
+    static_assert( K > 0, "The values of f must be float, double or complex numbers of these");
     if( size < MIN_OMP_SIZE)
-    {
-        exsum_cpu<NBFPE>( size, h_superacc, status, f, xs...);
-        return;
-    }
+        return exsum_cpu<NBFPE>( size, status, f, xs...);
+    std::vector<int64_t> h_superacc( K*exblas::BIN_COUNT, 0);
     bool error = false;
-    cpu::ExSUMFPE<NBFPE>( (int)size, h_superacc, &error, f, xs...);
+    cpu::ExSUMFPE<NBFPE>( (int)size, h_superacc.data(), &error, f, xs...);
     *status = 0;
     if( error ) *status = 1;
+    return h_superacc;
+}
+
+/*!@brief OpenMP parallel version of exact sum
+ * @deprecated Use the version that returns the superaccumulator
+ * @copydoc hide_exsum
+ * @copydoc hide_hostacc
+ * @copydoc hide_status
+ * @note Sizes smaller than \c exblas::MIN_OMP_SIZE are summed serially with \c exsum_cpu
+ */
+template<size_t NBFPE=8, class Functor, class ...PointerOrValues>
+[[deprecated("Use the exsum_omp that returns the superaccumulator")]]
+void exsum_omp(unsigned size, int64_t* h_superacc, int* status, Functor f, PointerOrValues ...xs){
+    std::vector<int64_t> acc = exsum_omp<NBFPE>( size, status, f, xs...);
+    std::copy( acc.begin(), acc.end(), h_superacc);
 }
 
 }//namespace exblas
