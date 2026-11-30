@@ -1,6 +1,5 @@
 #pragma once
 #include <vector>
-#include "exblas/mpi_accumulate.h"
 #include "mpi_matrix.h"
 #include "blas1_dispatch_mpi.h"
 #include "blas2_dispatch_shared.h"

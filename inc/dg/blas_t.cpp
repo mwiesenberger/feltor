@@ -476,7 +476,7 @@ TEST_CASE( "Dot throws on NaN or Inf")
 }
 TEST_CASE( "DenseMatrix gemv")
 {
-    // The summation is unrolled in blocks of 8, 4, 2 and 1 columns; small
+    // The summation is unrolled in blocks of 8 columns; small
     // integers make the result exact independent of the order of summation
     unsigned num_cols = GENERATE( range( 0u, 21u));
     INFO( "Number of columns "<<num_cols);

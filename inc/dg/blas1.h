@@ -120,7 +120,7 @@ template<class Functor, class ContainerType, class ...ContainerTypes>
 auto vdot( Functor f, const ContainerType& x, const ContainerTypes& ...xs) ->
     dg::get_result_type<Functor, ContainerType, ContainerTypes...>
 {
-    // The reason it is called vdot and not dot is because of the amgiuity when vdot is called
+    // The reason it is called vdot and not dot is because of the ambiguity when vdot is called
     // with two arguments
     using T = dg::get_result_type<Functor, ContainerType, ContainerTypes...>;
 
@@ -659,16 +659,25 @@ inline std::vector<int64_t> doDot_superacc( int* status, Functor f,
  * For example
  * @snippet{trimleft} blas1_t.cpp subroutine
  *
- * @param f the subroutine, see @ref variadic_subroutines for a collection of predefind subroutines to use here
+ * @param f the subroutine, see @ref variadic_subroutines for a collection of predefined subroutines to use here
  * @param x the first argument
  * @param xs other arguments
-@note This function can compute @b any trivial parallel expression for @b any
-number of input and output arguments, which is quite remarkable really. In this sense it replaces all other \c blas1 functions
-except the scalar product, which is not trivially parallel.
-@attention The user has to decide whether or not it is safe to alias input or output vectors. If in doubt, do not alias output vectors.
- * @tparam Subroutine a function or functor with an arbitrary number of arguments and no return type; taking a \c value_type argument for each input argument in the call
- * and a <tt> value_type&  </tt> argument for each output argument.
- * \c Subroutine must be callable on the device in use. In particular, with CUDA it must be a functor (@b not a function) and its signature must contain the \__device__ specifier. (s.a. \ref DG_DEVICE)
+ * @note This function can compute @b any trivial parallel expression for @b
+ * any number of input and output arguments, which is quite remarkable really.
+ * In this sense it replaces all other \c blas1 functions except the scalar
+ * product, which is not trivially parallel.
+ * @attention It is safe to alias all read-only vectors. It is even safe to
+ * alias an input with an output vector as long as the input vector elements
+ * are taken by value (copied) in the functor interface and as long as no
+ * partially overlapping views are used. The user has to decide whether or not
+ * it is safe to alias two output vectors (depends on \c f). If in doubt, do
+ * not alias output vectors.
+ * @tparam Subroutine a function or functor with an arbitrary number of
+ * arguments and no return type; taking a \c value_type argument for each input
+ * argument in the call and a <tt> value_type&  </tt> argument for each output
+ * argument. \c Subroutine must be callable on the device in use. In
+ * particular, with CUDA it must be a functor (@b not a function) and its
+ * signature must contain the \__device__ specifier. (s.a. \ref DG_DEVICE)
  * @copydoc hide_naninf
  * @copydoc hide_ContainerType
  */
