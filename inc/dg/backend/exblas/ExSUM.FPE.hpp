@@ -54,6 +54,14 @@ struct FPExpansionVect
     void Flush();
 
 private:
+    // A flush is rare (Accumulate almost always exits early), so keep it out
+    // of line: inlined, it made the hot loop of Accumulate slower. Measured
+    // serially on an i5-14400F: exact dot +4-6% for real and complex values
+#ifdef _MSC_VER
+    __declspec(noinline)
+#else
+    __attribute__((noinline))
+#endif
     void FlushVector(T x) const;
 
     int64_t* superacc;
@@ -96,7 +104,7 @@ void FPExpansionVect<T,N>::Flush()
     }
 }
 
-template<typename T, int N> inline
+template<typename T, int N>
 void FPExpansionVect<T,N>::FlushVector(T x) const
 {
     exblas::cpu::Accumulate(superacc, x);
