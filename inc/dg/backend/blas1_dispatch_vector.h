@@ -156,7 +156,7 @@ inline std::vector<int64_t> doDot_superacc( RecursiveVectorTag, int* status, Fun
         int status_u = 0;
         std::vector<int64_t> temp = doDot_superacc( &status_u, f,
             do_get_vector_element(xs, u, get_tensor_category<ContainerTypes>())...);
-        exblas::cpu::AddSuperaccs( acc.data(), temp.data(), K);
+        exblas::cpu::AddSuperaccs( acc, temp);
         if( status_u != 0)
             *status = status_u;
     }

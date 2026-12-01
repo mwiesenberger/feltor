@@ -46,12 +46,12 @@ TEST_CASE( "Accumulate does not reuse comm of a freed comm")
     CHECK( size_mod == size2); // fewer than 128 ranks
 
     // Every rank contributes 1
-    std::vector<int64_t> in( dg::exblas::BIN_COUNT, 0), out( in);
+    std::vector<int64_t> in( dg::exblas::BIN_COUNT, 0);
     dg::exblas::cpu::Accumulate( in.data(), 1.);
     int status = 0;
-    dg::exblas::reduce_mpi_cpu( 1, in.data(), out.data(), &status, comm2,
+    auto out = dg::exblas::reduce_mpi_cpu( in, &status, comm2,
         comm_mod, comm_red);
-    CHECK( dg::exblas::cpu::Round( out.data()) == size2);
+    CHECK( dg::exblas::cpu::Round( out) == size2);
     CHECK( status == 0);
     MPI_Comm_free( &comm2);
 }
@@ -76,11 +76,10 @@ TEST_CASE( "Accumulate reduces the status with the superaccumulator")
     // overflows unless the reduction normalizes between its two steps
     const double value = GENERATE( 1., -1.);
     std::vector<int64_t> in( dg::exblas::BIN_COUNT, 0);
-    std::vector<int64_t> out( in);
     dg::exblas::cpu::Accumulate( in.data(), value);
-    dg::exblas::reduce_mpi_cpu( 1, in.data(), out.data(), &status, comm,
+    auto out = dg::exblas::reduce_mpi_cpu( in, &status, comm,
         comm_mod, comm_red);
     INFO( "Failing ranks: "<<failing<<", value "<<value);
-    CHECK( dg::exblas::cpu::Round( out.data()) == size*value);
+    CHECK( dg::exblas::cpu::Round( out) == size*value);
     CHECK( status == (failing == "none" ? 0 : 1));
 }

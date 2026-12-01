@@ -81,14 +81,11 @@ inline std::vector<int64_t> doDot_superacc( MPIVectorTag, int* status, Functor f
     //local computation
     std::vector<int64_t> acc = doDot_superacc( status, f,
         do_get_data(xs, get_tensor_category<ContainerTypes>())...);
-    const unsigned K = acc.size()/exblas::BIN_COUNT;
-    std::vector<int64_t> receive( acc.size(), (int64_t)0);
     //get communicator from MPIVector
     auto comm = get_idx<vector_idx>(xs...).communicator();
     MPI_Comm comm_mod, comm_red;
     dg::exblas::mpi_reduce_communicator( comm, &comm_mod, &comm_red);
-    exblas::reduce_mpi_cpu( K, acc.data(), receive.data(), status, comm, comm_mod, comm_red);
-    return receive;
+    return exblas::reduce_mpi_cpu( acc, status, comm, comm_mod, comm_red);
 }
 
 

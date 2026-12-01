@@ -3,7 +3,7 @@
 #include <cmath>
 #include <numeric>
 #include <thrust/host_vector.h>
-#include "exblas/exdot_serial.h"
+#include "exblas/bit_cast.h"
 #include "config.h"
 #include "exceptions.h"
 #include "tensor_traits.h"

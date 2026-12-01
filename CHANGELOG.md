@@ -13,6 +13,15 @@ As of v8.0 we try to follow [Semantic versioning](https://semver.org/) i.e. majo
 > doxygen documentation, READMEs or tex writeups.
 > As of v7.0 we also stop reporting changes in test and benchmark programs.
 > Don't forget to bump the version number in `CMakeLists.txt`
+## [Unreleased]
+### TODO
+ - Functions that are marked deprecated only in their documentation
+   (`@deprecated`) should also be marked `[[deprecated]]`, so that the compiler
+   warns their users. Affected: `inc/file/easy_dims.h`,
+   `inc/file/easy_output.h`, `inc/file/easy_input.h`, `inc/file/nc_error.h`,
+   `inc/dg/backend/mpi_init.h`, `inc/dg/functors.h`, `inc/dg/extrapolation.h`,
+   `inc/dg/helmholtz.h`, `inc/dg/topology/fem.h`, `inc/geometries/solovev.h`,
+   `inc/geometries/make_field.h`
 ## [v8.3] Thermal code alpha
 ### Fixed
  - Fix CMakePresets for "mpi-omp"

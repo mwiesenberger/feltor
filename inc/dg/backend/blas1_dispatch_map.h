@@ -90,7 +90,7 @@ inline std::vector<int64_t> doDot_superacc( StdMapTag, int* status, Functor f,
         {
             throw dg::Error( dg::Message(_ping_)<<"Wrong key '"<<el.first<<"' in blas1::vdot "<<err.what());
         }
-        exblas::cpu::AddSuperaccs( acc.data(), temp.data(), K);
+        exblas::cpu::AddSuperaccs( acc, temp);
         if( status_u != 0)
             *status = status_u;
     }

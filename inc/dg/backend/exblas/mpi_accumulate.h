@@ -113,13 +113,11 @@ inline void mpi_reduce_communicator(MPI_Comm comm,
  * superaccumulator is unnormalized.
  * @attention The second step sums one accumulator per row of 128 processes, so
  * the number of processes in \c comm must not exceed \f$ 128^2 = 16384\f$
- * @param num_superacc number of Superaccumulators each process holds
- * @param in unnormalized input superaccumulators ( must be of size
- * num_superacc*\c exblas::BIN_COUNT, allocated on the cpu) (read/write,
- * undefined on out)
- * @param out each process contains the result on output( must be of size
- * num_superacc*\c exblas::BIN_COUNT, allocated on the cpu) (write, may not
- * alias in)
+ * @param in the superaccumulator of this process as \c exsum_cpu, \c
+ * exsum_omp or \c exsum_gpu return it, or a sum of these from \c
+ * cpu::AddSuperaccs (unnormalized);
+ * it must have the same size on every process in \c comm, i.e. come from
+ * sums of values of the same type
  * @param status (read/write) on input the status of this process (0 for
  * success), on output 0 on every process if all processes had 0 and 1 on
  * every process otherwise
@@ -127,21 +125,24 @@ inline void mpi_reduce_communicator(MPI_Comm comm,
  * @param comm_mod This is the line communicator of up to 128 ranks
  * @param comm_mod_reduce This is the column communicator consisting of all
  * rank 0, 1, 2, ...,127 processes in all comm_mod
+ * @return the sum of the superaccumulators of all processes, on every process
+ * (unnormalized, same size as \c in)
  * @sa \c exblas::mpi_reduce_communicator to generate the required communicators
 */
-inline void reduce_mpi_cpu(  unsigned num_superacc, int64_t* in, int64_t* out,
+inline std::vector<int64_t> reduce_mpi_cpu(  const std::vector<int64_t>& in,
 int* status, MPI_Comm comm, MPI_Comm comm_mod, MPI_Comm comm_mod_reduce )
 {
+    const unsigned num_words = in.size();
+    const unsigned num_superacc = num_words / exblas::BIN_COUNT;
+    std::vector<int64_t> send( in), receive( num_words+1);
     for( unsigned i=0; i<num_superacc; i++)
     {
         int imin=exblas::IMIN, imax=exblas::IMAX;
-        cpu::Normalize(&in[i*exblas::BIN_COUNT], imin, imax);
+        cpu::Normalize(&send[i*exblas::BIN_COUNT], imin, imax);
     }
     // The status travels in one additional word of the same message, which
     // saves a separate collective for every dot product. Only its sum matters
     // and it is never normalized
-    const unsigned num_words = num_superacc*exblas::BIN_COUNT;
-    std::vector<int64_t> send( in, in+num_words), receive( num_words+1);
     send.push_back( *status);
     int size_comm, size_comm_mod;
     MPI_Comm_size( comm, &size_comm);
@@ -172,8 +173,28 @@ int* status, MPI_Comm comm, MPI_Comm comm_mod, MPI_Comm comm_mod_reduce )
         }
         MPI_Bcast( receive.data(), num_words+1, MPI_INT64_T, 0, comm);
     }
-    std::copy_n( receive.data(), num_words, out);
     *status = receive[num_words] != 0 ? 1 : 0;
+    receive.pop_back();
+    return receive;
+}
+
+// Note: doxygen allows to document either **all** parameters or **no** parameters
+/*! @brief Reduce superaccumulators distributed among mpi processes into \c out
+ * @deprecated Use the
+ * \ref reduce_mpi_cpu(const std::vector<int64_t>&,int*,MPI_Comm,MPI_Comm,MPI_Comm) "reduce_mpi_cpu"
+ * that returns the superaccumulator
+ *
+ * \c in and \c out point to \c num_superacc superaccumulators of \c
+ * exblas::BIN_COUNT words each in host memory; \c out may not alias \c in.
+ * The other parameters are those of the version that returns the result.
+ */
+[[deprecated("Use the reduce_mpi_cpu that returns the superaccumulator")]]
+inline void reduce_mpi_cpu(  unsigned num_superacc, int64_t* in, int64_t* out,
+int* status, MPI_Comm comm, MPI_Comm comm_mod, MPI_Comm comm_mod_reduce )
+{
+    std::vector<int64_t> inv( in, in + num_superacc*exblas::BIN_COUNT);
+    auto outv = reduce_mpi_cpu( inv, status, comm, comm_mod, comm_mod_reduce);
+    std::copy_n( outv.data(), inv.size(), out);
 }
 
 }//namespace exblas

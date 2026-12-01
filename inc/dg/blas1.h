@@ -132,7 +132,7 @@ auto vdot( Functor f, const ContainerType& x, const ContainerTypes& ...xs) ->
         if( status != 0)
             throw dg::Error(dg::Message(_ping_)<<"dg::blas1::vdot failed "
                 <<"since one of the inputs contains NaN or Inf");
-        return exblas::cpu::Round<T>( acc.data());
+        return exblas::cpu::Round<T>( acc);
     }
     else if constexpr( std::is_integral_v<T>) // e.g. T = int
     {

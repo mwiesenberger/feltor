@@ -17,6 +17,7 @@
  */
 #pragma once
 #include <array>
+#include <vector>
 #include "config.h"
 #include "mylibm.hpp"
 //this file has a direct correspondance to gpu code accumulate.cuh
@@ -182,16 +183,9 @@ inline bool Normalize( int64_t *accumulator, int& imin, int& imax) {
     return carry_in < 0;
 }
 
-/**
-* @brief Add superaccumulators: \c acc+=x
-*
-* Both are normalized first, so that the sum of their words cannot overflow
-* @param acc pointer to \c num_superacc*BIN_COUNT 64 bit integers on the CPU
-* (\c num_superacc superaccumulators stored one after the other)
-* @param x pointer to \c num_superacc*BIN_COUNT 64 bit integers on the CPU
-* (overwritten with its normalized form)
-* @param num_superacc number of superaccumulators in \c acc and \c x
-*/
+///@cond
+// acc += x for num_superacc superaccumulators stored one after the other;
+// both are normalized first, so that the sum of their words cannot overflow
 inline void AddSuperaccs( int64_t* acc, int64_t* x, unsigned num_superacc)
 {
     for( unsigned k=0; k<num_superacc; k++)
@@ -204,28 +198,32 @@ inline void AddSuperaccs( int64_t* acc, int64_t* x, unsigned num_superacc)
             acc[k*BIN_COUNT+i] += x[k*BIN_COUNT+i];
     }
 }
+///@endcond
+
+/**
+* @brief Add superaccumulators: \c acc+=x
+*
+* @param acc a superaccumulator as \c exsum_cpu, \c exsum_omp, \c
+* exsum_gpu or \c reduce_mpi_cpu return it
+* @param x a superaccumulator of the same size as \c acc
+* (overwritten with its normalized form)
+*/
+inline void AddSuperaccs( std::vector<int64_t>& acc, std::vector<int64_t>& x)
+{
+    AddSuperaccs( acc.data(), x.data(), acc.size()/BIN_COUNT);
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Rounding functions
 ////////////////////////////////////////////////////////////////////////////////
 
 
-/**
-* @brief Convert a superaccumulator to the nearest double precision number (CPU version)
-*
-* @tparam T \c double (the default), \c float or a complex number of these
-* (\c std::complex or \c thrust::complex). A \c float is the \c double
-* result converted to \c float. A complex number is made of the results of
-* two superaccumulators, the one of the real part first, as \c exsum_cpu, \c
-* exsum_omp and \c exsum_gpu return them.
-* @param accumulator a pointer to at least \c BIN_COUNT 64 bit integers on
-* the CPU (representing the superaccumulator), or \c 2*BIN_COUNT for complex
-* \c T (normalized on output)
-* @return the double precision number nearest to the superaccumulator,
-* converted to \c T
-*/
+///@cond
+// Round the superaccumulator(s) at accumulator (normalized on output) to T;
+// for complex T the real part's superaccumulator comes first
 template<class T = double>
-inline T Round( int64_t * accumulator) {
+inline T Round( int64_t * accumulator)
+{
     if constexpr( ValueTraits<T>::K == 2)
     {
         using real = typename T::value_type;
@@ -284,6 +282,26 @@ inline T Round( int64_t * accumulator) {
         hi = hi + lo;
         return negative ? -hi : hi;
     }
+}
+///@endcond
+
+
+/**
+* @brief Convert a superaccumulator to the nearest double precision number (CPU version)
+*
+* @tparam T the type of the summed values: \c double (the default), \c float
+* or a complex number of these (\c std::complex or \c thrust::complex). A \c float is the \c double result
+* converted to \c float.
+* @param accumulator the superaccumulator of a sum of values of type \c T, as
+* \c exsum_cpu, \c exsum_omp, \c exsum_gpu or \c reduce_mpi_cpu return it,
+* or a sum of these from \c AddSuperaccs (normalized on output)
+* @return the double precision number nearest to the superaccumulator,
+* converted to \c T
+*/
+template<class T = double>
+inline T Round( std::vector<int64_t>& accumulator)
+{
+    return Round<T>( accumulator.data());
 }
 
 }//namespace cpu
