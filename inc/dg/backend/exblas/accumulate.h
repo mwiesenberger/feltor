@@ -183,6 +183,13 @@ inline bool Normalize( int64_t *accumulator, int& imin, int& imax) {
     return carry_in < 0;
 }
 
+// TODO With C++20 take std::span<int64_t> in AddSuperaccs and Round (and
+// std::span<const int64_t> in reduce_mpi_cpu): one function instead of the
+// pointer and the std::vector overloads, accepts parts of larger buffers
+// without pointer arithmetic, and the sizes can be checked (equal sizes,
+// multiples of BIN_COUNT, 2*BIN_COUNT for complex values)
+// TODO Also then think about returning std::array instead of std::vector
+// for superaccumulators (saves memory allocation)
 ///@cond
 // acc += x for num_superacc superaccumulators stored one after the other;
 // both are normalized first, so that the sum of their words cannot overflow
