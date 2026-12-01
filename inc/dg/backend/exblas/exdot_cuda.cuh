@@ -48,9 +48,9 @@ __global__ void ExDOT(
     constexpr unsigned K = ValueTraits<value_type>::K;
     __shared__ int64_t l_sa[K * WARP_COUNT * BIN_COUNT]; //shared variables live for a thread block (39 rows, 16 columns per component!)
     int64_t *l_workingBase = l_sa + (threadIdx.x & (WARP_COUNT - 1)); //the bitwise & with 15 is a modulo operation: threadIdx.x % 16
-    //Initialize superaccs
-    for (unsigned i = 0; i < K*BIN_COUNT; i++)
-        l_workingBase[i * WARP_COUNT] = 0;
+    //Initialize superaccs, all threads of the block share the work
+    for (unsigned i = threadIdx.x; i < K*WARP_COUNT*BIN_COUNT; i += blockDim.x)
+        l_sa[i] = 0;
     __syncthreads(); //syncs all threads in a block (but not across blocks)
 
     //Read data from global memory and scatter it to sub-superaccs
@@ -92,26 +92,22 @@ __global__ void ExDOT(
     __syncthreads();
 
     //Merge sub-superaccs into work-group partial-accumulator ( ATTENTION: PartialSuperacc is transposed!)
+    //The K components are merged by separate threads (needs blockDim.x >= K*BIN_COUNT)
     unsigned pos = threadIdx.x;
-    if(pos < WARP_COUNT) {
-        for( unsigned k=0; k<K; k++)
-        {
-            int imin = IMIN, imax = IMAX;
-            Normalize( l_workingBase + k*WARP_COUNT*BIN_COUNT, imin, imax, WARP_COUNT);
-        }
+    if(pos < K*WARP_COUNT) {
+        int imin = IMIN, imax = IMAX;
+        Normalize( l_sa + (pos/WARP_COUNT)*WARP_COUNT*BIN_COUNT + (pos & (WARP_COUNT-1)), imin, imax, WARP_COUNT);
     }
     __syncthreads();
 
-    if (pos < BIN_COUNT) {
-        for( unsigned k=0; k<K; k++)
-        {
-            int64_t sum = 0;
+    if (pos < K*BIN_COUNT) {
+        unsigned k = pos / BIN_COUNT, bin = pos % BIN_COUNT;
+        int64_t sum = 0;
 
-            for(unsigned i = 0; i < WARP_COUNT; i++)
-                sum += l_sa[(k*BIN_COUNT + pos) * WARP_COUNT + i];
+        for(unsigned i = 0; i < WARP_COUNT; i++)
+            sum += l_sa[pos * WARP_COUNT + i]; // pos = k*BIN_COUNT + bin
 
-            d_PartialSuperaccs[(k*gridDim.x + blockIdx.x) * BIN_COUNT + pos] = sum;
-        }
+        d_PartialSuperaccs[(k*gridDim.x + blockIdx.x) * BIN_COUNT + bin] = sum;
     }
 
     __syncthreads();
@@ -279,6 +275,8 @@ std::vector<int64_t> exsum_gpu(unsigned size, int* status, Functor f, PointerOrV
     constexpr unsigned K = ValueTraits<get_result_type<Functor, PointerOrValues...>>::K;
     static_assert( K > 0, "The values of f must be float, double or complex numbers of these");
     static_assert( K <= 2, "HostResult has room for two superaccumulators");
+    static_assert( K*BIN_COUNT <= gpu::EXDOT_BLOCK_THREADS && K*gpu::WARP_COUNT <= gpu::EXDOT_BLOCK_THREADS,
+        "ExDOT merges every component with its own threads");
     int64_t *d_PartialSuperaccs = gpu::partial_superaccs( K*max_blocks);
     const unsigned blocks = gpu::num_exdot_blocks( size, max_blocks);
     gpu::HostResult *result = gpu::host_result();
