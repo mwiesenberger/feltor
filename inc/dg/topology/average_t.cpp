@@ -38,7 +38,11 @@ TEST_CASE( "2d Average in x and y direction")
     MPI_Comm comm2d = dg::mpi_cart_create( MPI_COMM_WORLD, dims, {1, 1});
 #endif
     using namespace Catch::Matchers;
-    const unsigned n = 3, Nx = 32, Ny = 48;
+    // With 100 and 110 cells the rows of the averages have more than 256
+    // entries, which the SparseMatrix sums in partial sums
+    auto cells = GENERATE( std::array{32u, 48u}, std::array{100u, 110u});
+    const unsigned n = 3, Nx = cells[0], Ny = cells[1];
+    INFO( "Nx "<<Nx<<" Ny "<<Ny);
     const double lx = M_PI/2., ly = M_PI;
     const dg::x::Grid2d g( 0, lx, 0, ly, n, Nx, Ny
 #ifdef WITH_MPI
