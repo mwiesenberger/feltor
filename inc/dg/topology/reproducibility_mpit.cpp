@@ -206,11 +206,15 @@ TEST_CASE( "MPI Average agrees with shared memory Average")
         auto axis = GENERATE( 0u, 1u);
         std::array<int,2> dims = GENERATE( std::array<int,2>{0,1},
             std::array<int,2>{1,0}, std::array<int,2>{0,0});
+        // 86 more cells make the rows of the average longer than 256
+        // entries, which the SparseMatrix sums in partial sums
+        unsigned more = GENERATE( 0u, 86u);
         INFO( "Number of ranks "<<size<<", average along axis "<<axis
-            <<", dims "<<dims[0]<<" "<<dims[1]);
+            <<", dims "<<dims[0]<<" "<<dims[1]<<", more cells "<<more);
         MPI_Comm comm = dg::mpi_cart_create( MPI_COMM_WORLD,
             {dims[0], dims[1]}, {1,0});
-        dg::MPIGrid2d g( 0.1, 1.7, -0.3, 1.2, 3, Nx, Ny, dg::PER, dg::DIR, comm);
+        dg::MPIGrid2d g( 0.1, 1.7, -0.3, 1.2, 3, Nx+more, Ny+more, dg::PER,
+            dg::DIR, comm);
         check_average( g, std::array{axis},
             dg::evaluate( test_function, g.global()));
     }

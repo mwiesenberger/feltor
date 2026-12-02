@@ -328,7 +328,8 @@ TEST_CASE( "SpMV on device")
 TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double)
 {
     // The device sums every row in the same order as the host. Rows of very
-    // different lengths: empty, short and up to 3072 entries
+    // different lengths: empty, short and up to 3072 entries, and rows on
+    // either side of the 256 entries at which partial sums start
     using T = TestType;
     std::mt19937 gen( 42);
     std::uniform_int_distribution<int> short_row( 0, 30), long_row( 0, 3072);
@@ -340,8 +341,8 @@ TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double
     for( unsigned i=0; i<num_rows; i++)
     {
         int length = i%7 == 0 ? long_row( gen) : short_row( gen);
-        if( i == 1) length = 1024;
-        if( i == 2) length = 1025;
+        if( i == 1) length = 256;
+        if( i == 2) length = 257;
         if( i == 3) length = 0;
         for( int k=0; k<length; k++)
         {
@@ -358,10 +359,22 @@ TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double
     thrust::device_vector<T> dx( x), dy( y);
     T alpha = GENERATE( 1, 1.5), beta = GENERATE( 0, 1, -0.5);
     INFO( "alpha "<<alpha<<" beta "<<beta);
+    thrust::device_vector<T> dy_team( dy);
     dg::blas2::symv( alpha, A, x, beta, y);
     dg::blas2::symv( alpha, dA, dx, beta, dy);
     std::vector<T> y_host( y.begin(), y.end()), y_device( dy.begin(), dy.end());
     CHECK( y_device == y_host);
+    // With OpenMP every thread of a team may call symv; a new matrix has an
+    // empty cache
+    dg::SparseMatrix<int,T,thrust::device_vector> dB( A);
+#ifdef _OPENMP
+    #pragma omp parallel
+#endif
+    {
+        dg::blas2::symv( alpha, dB, dx, beta, dy_team);
+    }
+    std::vector<T> y_team( dy_team.begin(), dy_team.end());
+    CHECK( y_team == y_host);
 }
 
 TEST_CASE( "SpMV with beta 0 removes NaN and Inf in y")

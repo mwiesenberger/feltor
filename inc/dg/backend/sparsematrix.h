@@ -86,11 +86,15 @@ I coo2csr( unsigned num_rows, const I& coo)
  * @sa The CSR format is nicely explained at the
  * <a href="https://docs.nvidia.com/cuda/cusparse/#compressed-sparse-row-csr">cusparse documentation</a>
  * We use the zero-base index
- * @note The matrix-vector multiplication is binary reproducible: on all
- * backends (CPU, OpenMP, GPU) the entries of a row are summed with \c DG_FMA
- * in the order in which they are stored. The results are bitwise equal across
- * backends, and an MPI distributed matrix (\c dg::MIDMatrix) gives bitwise the
- * same result as the corresponding shared memory matrix.
+ * @note The matrix-vector multiplication is binary reproducible: all
+ * backends (CPU, OpenMP, GPU) sum a row in the same order, so the results are
+ * bitwise equal across backends, and an MPI distributed matrix (\c
+ * dg::MIDMatrix) gives bitwise the same result as the corresponding shared
+ * memory matrix. A row with at most 256 entries is summed with \c DG_FMA in
+ * the order in which its entries are stored. A longer row (e.g. in \c
+ * dg::Average) is summed in 32 partial sums: entry \c k of the row goes to
+ * partial sum <tt>k%32</tt>, each partial sum is summed with \c DG_FMA in
+ * storage order and the partial sums are then added pairwise.
  *
  * @tparam Index The index type (on GPU must be either \c int or \c long)
  * @tparam Value The value type (on GPU must be either \c float or \c double)
@@ -363,6 +367,8 @@ struct SparseMatrix
         const auto* row_ptr = thrust::raw_pointer_cast( m_row_offsets.data());
         const auto* col_ptr = thrust::raw_pointer_cast( m_cols.data());
         const auto* val_ptr = thrust::raw_pointer_cast( m_vals.data());
+        if( !m_cache.isUpToDate())
+            m_cache.update( m_num_rows, row_ptr);
         detail::spmv_cpu_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
@@ -385,12 +391,20 @@ struct SparseMatrix
         const auto* val_ptr = thrust::raw_pointer_cast( m_vals.data());
         if( !omp_in_parallel())
         {
+            if( !m_cache.isUpToDate())
+                m_cache.update( m_num_rows, row_ptr);
             #pragma omp parallel
             {
                 detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
                     m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
             }
             return;
+        }
+        // all threads of the team call symv
+        #pragma omp single
+        {
+            if( !m_cache.isUpToDate())
+                m_cache.update( m_num_rows, row_ptr);
         }
         detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
