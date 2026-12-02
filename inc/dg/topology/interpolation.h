@@ -1,5 +1,6 @@
 #pragma once
 //#include <iomanip>
+#include <limits>
 
 #include "dg/backend/typedefs.h"
 #include "dg/backend/view.h"
@@ -131,11 +132,13 @@ void choose_1d_abscissas( real_type X,
     // abs must be sorted for std::lower_bound to work
     // std::lower_bound finds the first abs that is >= X
     auto it = std::lower_bound( abs.begin(), abs.end(), X);
-    // Test if point already exists since then no interpolation is needed
+    // Test if point already exists since then no interpolation is needed.
+    // X and abs carry rounding errors of about eps*(|X| + lx)
     int idxX = -1;
-    if( it != abs.end() and fabs( X - *it) < 1e-13)
+    const real_type tol = 32*std::numeric_limits<real_type>::epsilon()*(fabs(X) + lx);
+    if( it != abs.end() and fabs( X - *it) < tol)
         idxX = it - abs.begin();
-    if( it != abs.begin() and fabs(  X - *(it-1)) < 1e-13)
+    if( it != abs.begin() and fabs(  X - *(it-1)) < tol)
         idxX = (it - abs.begin())-1;
     if( idxX >= 0)
     {
@@ -280,11 +283,13 @@ void interpolation_row( dg::space sp, real_type X,
     //Test if the point is a Gauss point since then no interpolation is needed
     int idxX =-1;
     std::vector<real_type> gauss_nodesx = dg::DLT<real_type>::abscissas(g.n());
+    // Due to rounding errors xn will not perfectly be gauss_nodex[k] even if
+    // X is an abscissa of the grid: the error is about eps*(|X|+|x0|)/h
+    const real_type tol = 32*std::numeric_limits<real_type>::epsilon()*(
+        1 + (fabs(X) + fabs(g.x0()))/g.h());
     for( unsigned k=0; k<g.nx(); k++)
     {
-        // Due to rounding errors xn will not perfectly be gauss_nodex[k] ( errors ~ 1e-14 possible)
-        // even if x are the abscissas of the grid
-        if( fabs( xn - gauss_nodesx[k]) < 1e-13)
+        if( fabs( xn - gauss_nodesx[k]) < tol)
             idxX = nn*g.nx() + k; //determine which grid column it is
     }
     if( idxX < 0 or sp == dg::lspace) //there is no corresponding point

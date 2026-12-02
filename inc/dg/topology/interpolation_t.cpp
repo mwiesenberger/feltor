@@ -286,6 +286,23 @@ TEST_CASE( "Interpolation")
     }
 }
 
+TEMPLATE_TEST_CASE( "Interpolation onto the own abscissas is the identity",
+    "", float, double)
+{
+    // The rounding error of the abscissas grows with the number of cells and
+    // the offset of the grid and is larger in float
+    using T = TestType;
+    auto method = GENERATE( "dg", "nearest", "linear", "cubic");
+    unsigned n = GENERATE( 1, 3, 5);
+    unsigned N = GENERATE( 8, 512, 4096);
+    INFO( "Method "<<method<<" n "<<n<<" N "<<N);
+    dg::RealGrid1d<T> g( -M_PI, 3*M_PI, n, N);
+    thrust::host_vector<T> x = g.abscissas();
+    dg::SparseMatrix<int, T, thrust::host_vector> A =
+        dg::create::interpolation( x, g, dg::DIR, method);
+    CHECK( A.values().size() == g.size());
+}
+
 TEST_CASE( "Tensor products")
 {
     SECTION( "inv_backscatter inverts backscatter")
