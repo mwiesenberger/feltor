@@ -166,7 +166,7 @@ int* status, MPI_Comm comm, MPI_Comm comm_mod, MPI_Comm comm_mod_reduce )
                     int imin=exblas::IMIN, imax=exblas::IMAX;
                     cpu::Normalize(&receive[i*exblas::BIN_COUNT], imin, imax);
                 }
-                send = receive;
+                std::swap( send, receive); // no copy; receive is written below
                 MPI_Reduce( send.data(), receive.data(), num_words+1, MPI_INT64_T,
                     MPI_SUM, 0, comm_mod_reduce);
             }
