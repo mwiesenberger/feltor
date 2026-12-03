@@ -467,6 +467,30 @@ TEST_CASE( "SpMV with beta 0 removes NaN and Inf in y")
     CHECK( std::isnan( y[0]));
 }
 
+TEST_CASE( "SpMV with a matrix without columns scales y")
+{
+    // In MPI a process may have no columns of a matrix: then y = beta*y,
+    // and as always beta 0 removes NaN and Inf in y
+    std::vector<int> rows = {0,0,0,0}, cols;
+    std::vector<double> vals;
+    dg::SparseMatrix<int,double,thrust::host_vector> A( 3, 0, rows, cols, vals);
+    dg::SparseMatrix<int,double,thrust::device_vector> dA( A);
+    thrust::host_vector<double> x, y = std::vector<double>{ 2, -4, std::nan("")};
+    thrust::device_vector<double> dx, dy( y), dy0( y);
+    dg::blas2::symv( 3., A, x, 0.5, y);
+    CHECK( y[0] == 1);
+    CHECK( y[1] == -2);
+    CHECK( std::isnan( y[2]));
+    dg::blas2::symv( 3., dA, dx, 0.5, dy);
+    y = dy;
+    CHECK( y[0] == 1);
+    CHECK( y[1] == -2);
+    CHECK( std::isnan( y[2]));
+    dg::blas2::symv( 3., dA, dx, 0., dy0);
+    y = dy0;
+    CHECK( std::vector<double>( y.begin(), y.end()) == std::vector<double>{ 0, 0, 0});
+}
+
 TEST_CASE("Documentation")
 {
     // redirect std::cout to string stream

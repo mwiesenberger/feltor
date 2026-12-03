@@ -17,7 +17,8 @@ template<class T>
 struct SCAL
 {
     SCAL( T beta) : m_beta(beta){}
-    DG_DEVICE void operator()( unsigned i, T* y) { y[i] *= m_beta;}
+    // y is not read for beta == 0, so NaN or Inf in y are removed
+    DG_DEVICE void operator()( unsigned i, T* y) { y[i] = m_beta == T(0) ? T(0) : m_beta*y[i];}
     private:
     T m_beta;
 };
@@ -52,13 +53,11 @@ inline void doSymv_dispatch(
     // This happens sometimes in MPI
     if( m.total_num_rows() == 0) // no elements in y
         return;
-    if( m.total_num_cols() == 0) // no elements in x
+    if( m.total_num_cols() == 0) // no elements in x: y = beta*y
     {
-        if ( beta == value_type(1))
-            return;
-        else
+        if ( beta != value_type(1))
             dg::blas2::parallel_for( SCAL(beta), m.total_num_rows(),  y);
-
+        return;
     }
     const value_type * x_ptr = thrust::raw_pointer_cast(x.data());
           value_type * y_ptr = thrust::raw_pointer_cast(y.data());
