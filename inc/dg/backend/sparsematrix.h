@@ -369,6 +369,7 @@ struct SparseMatrix
         const auto* val_ptr = thrust::raw_pointer_cast( m_vals.data());
         if( !m_cache.isUpToDate())
             m_cache.update( m_num_rows, m_row_offsets);
+        write_empty_rows( SerialTag(), beta, y);
         detail::spmv_cpu_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
@@ -382,6 +383,7 @@ struct SparseMatrix
         if( !m_cache.isUpToDate())
             m_cache.update( m_num_rows, m_row_offsets,
                 detail::CSR_GPU_NNZ_PER_BLOCK, detail::CSR_GPU_TILE_ROWS);
+        write_empty_rows( CudaTag(), beta, y);
         detail::spmv_gpu_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
@@ -398,6 +400,7 @@ struct SparseMatrix
                 m_cache.update( m_num_rows, m_row_offsets);
             #pragma omp parallel
             {
+                write_empty_rows( OmpTag(), beta, y);
                 detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
                     m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
             }
@@ -409,10 +412,24 @@ struct SparseMatrix
             if( !m_cache.isUpToDate())
                 m_cache.update( m_num_rows, m_row_offsets);
         }
+        write_empty_rows( OmpTag(), beta, y);
         detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
 #endif
+    // Assign y[e] <- beta*y[e] for beta != 1 where e is an empty row index,
+    // i.e. M_{ei} = 0 for all i. The multiplication is identical to the way
+    // the kernel of all rows does, so that the result does not depend on
+    // whether the cache is compact. The symv kernel for a compact matrix does
+    // not touch the empty rows (with OpenMP no barrier is needed)
+    template<class Policy, class value_type>
+    void write_empty_rows( Policy policy, value_type beta, value_type* y) const
+    {
+        if( m_cache.compact() && beta != value_type(1))
+            dg::blas2::detail::doParallelFor_dispatch( policy, m_num_rows,
+                detail::CSREmptyRows<value_type>{beta},
+                thrust::raw_pointer_cast( m_row_offsets.data()), y);
+    }
     ///@endcond
 
     /**

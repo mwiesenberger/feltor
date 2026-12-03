@@ -325,12 +325,59 @@ TEST_CASE( "SpMV on device")
     }
 }
 
+TEMPLATE_TEST_CASE( "SpMV is exact on long and short rows", "", float, double)
+{
+    // Integer values make every sum exact in any order of summation: rows
+    // with more than 256 entries are summed in partial sums, shorter rows in
+    // one chain. With 3 empty rows after each row the matrix is compact
+    using T = TestType;
+    int layout = GENERATE( 0, 1);
+    unsigned empty_after = GENERATE( 0, 3);
+    std::vector<int> lengths = layout == 0 ? std::vector<int>{ 300, 1000} :
+        std::vector<int>{ 3, 300, 0, 5, 1000, 257, 256};
+    INFO( "layout "<<layout<<" empty rows after each row "<<empty_after);
+    unsigned num_cols = 1000;
+    std::vector<int> rows = {0}, cols;
+    std::vector<T> vals;
+    std::vector<T> result;
+    for( int length : lengths)
+    {
+        long sum = 0;
+        for( int k=0; k<length; k++)
+        {
+            cols.push_back( k);
+            vals.push_back( T(10));
+            sum += 10*(k%7+1);
+        }
+        rows.push_back( cols.size());
+        result.push_back( T(2*sum + 3));
+        for( unsigned e=0; e<empty_after; e++)
+        {
+            rows.push_back( cols.size());
+            result.push_back( T(3));
+        }
+    }
+    unsigned num_rows = rows.size()-1;
+    dg::SparseMatrix<int,T,thrust::host_vector> A( num_rows, num_cols, rows, cols, vals);
+    dg::SparseMatrix<int,T,thrust::device_vector> dA( A);
+    thrust::host_vector<T> x( num_cols), y( num_rows, 1);
+    for( unsigned j=0; j<num_cols; j++)
+        x[j] = T(j%7+1);
+    thrust::device_vector<T> dx( x), dy( y);
+    dg::blas2::symv( T(2), A, x, T(3), y);
+    CHECK( std::vector<T>( y.begin(), y.end()) == result);
+    dg::blas2::symv( T(2), dA, dx, T(3), dy);
+    CHECK( std::vector<T>( dy.begin(), dy.end()) == result);
+}
+
 TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double)
 {
     // The device sums every row in the same order as the host. Rows of very
     // different lengths: empty, short and up to 3072 entries, and rows on
-    // either side of the 256 entries at which partial sums start
+    // either side of the 256 entries at which partial sums start. With 90%
+    // empty rows (an MPI outer matrix) symv with beta 1 skips the empty rows
     using T = TestType;
+    int empty_percent = GENERATE( 0, 90);
     std::mt19937 gen( 42);
     std::uniform_int_distribution<int> short_row( 0, 30), long_row( 0, 3072);
     std::uniform_real_distribution<T> value( -1, 1);
@@ -344,6 +391,7 @@ TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double
         if( i == 1) length = 256;
         if( i == 2) length = 257;
         if( i == 3) length = 0;
+        if( i > 3 && (int)(i*37 % 100) < empty_percent) length = 0;
         for( int k=0; k<length; k++)
         {
             cols.push_back( column( gen));
@@ -358,9 +406,14 @@ TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double
     for( auto& e : y) e = value( gen);
     thrust::device_vector<T> dx( x), dy( y);
     T alpha = GENERATE( 1, 1.5), beta = GENERATE( 0, 1, -0.5);
-    INFO( "alpha "<<alpha<<" beta "<<beta);
+    INFO( "empty rows "<<empty_percent<<"% alpha "<<alpha<<" beta "<<beta);
     thrust::device_vector<T> dy_team( dy);
+    thrust::host_vector<T> y0( y);
     dg::blas2::symv( alpha, A, x, beta, y);
+    // an empty row is beta*y (exact, since beta is a power of 2 or 0 or 1)
+    for( unsigned i=0; i<num_rows; i++)
+        if( rows[i+1] == rows[i])
+            CHECK( y[i] == beta*y0[i]);
     dg::blas2::symv( alpha, dA, dx, beta, dy);
     std::vector<T> y_host( y.begin(), y.end()), y_device( dy.begin(), dy.end());
     CHECK( y_device == y_host);
@@ -379,25 +432,34 @@ TEMPLATE_TEST_CASE( "SpMV on device is bitwise equal to host", "", float, double
 
 TEST_CASE( "SpMV with beta 0 removes NaN and Inf in y")
 {
-    // Row 0 is short, row 1 long (2000 entries), row 2 empty
-    unsigned num_rows = 3, num_cols = 2000;
+    // Row 0 is short, row 1 long (2000 entries), the others empty; with 2
+    // more empty rows than row 2 more than half of the rows are empty, which
+    // symv treats differently
+    unsigned more_empty = GENERATE( 0, 2);
+    INFO( "empty rows "<<1+more_empty);
+    unsigned num_rows = 3 + more_empty, num_cols = 2000;
     std::vector<int> rows = {0,2,2002,2002}, cols = {0,1};
+    for( unsigned i=0; i<more_empty; i++)
+        rows.push_back( 2002);
     for( unsigned k=0; k<num_cols; k++)
         cols.push_back( k);
     std::vector<double> vals( cols.size(), 1.);
     dg::SparseMatrix<int,double,thrust::host_vector> A( num_rows, num_cols, rows, cols, vals);
     dg::SparseMatrix<int,double,thrust::device_vector> dA( A);
-    thrust::host_vector<double> x( num_cols, 1.), y( num_rows);
-    y[0] = std::nan(""), y[1] = INFINITY, y[2] = -INFINITY;
+    thrust::host_vector<double> x( num_cols, 1.), y( num_rows, std::nan(""));
+    y[1] = INFINITY, y[2] = -INFINITY;
     thrust::device_vector<double> dx( x), dy( y), dy2( y);
+    std::vector<double> result( num_rows, 0.);
+    result[0] = 4, result[1] = 4000;
     dg::blas2::symv( 2., A, x, 0., y);
-    CHECK( std::vector<double>( y.begin(), y.end()) == std::vector<double>{ 4, 4000, 0});
+    CHECK( std::vector<double>( y.begin(), y.end()) == result);
     dg::blas2::symv( 2., dA, dx, 0., dy);
     y = dy;
-    CHECK( std::vector<double>( y.begin(), y.end()) == std::vector<double>{ 4, 4000, 0});
+    CHECK( std::vector<double>( y.begin(), y.end()) == result);
+    result[0] = 2, result[1] = 2000;
     dg::blas2::symv( dA, dx, dy2);
     y = dy2;
-    CHECK( std::vector<double>( y.begin(), y.end()) == std::vector<double>{ 2, 2000, 0});
+    CHECK( std::vector<double>( y.begin(), y.end()) == result);
     // with beta 1 a NaN is kept
     dy[0] = std::nan("");
     dg::blas2::symv( 1., dA, dx, 1., dy);
