@@ -24,8 +24,10 @@ TEST_CASE( "MPI stencil")
     const auto w2d = dg::create::weights( g2d);
 
     // We just test that MPI Version does the same as serial version
-    auto x = dg::evaluate( dg::one, g2d), y(x);
-    auto xg = dg::evaluate( dg::one, g2d.global()), yg(xg);
+    // x is not constant, so that the median filters see different values
+    auto func = []( double xx, double yy){ return sin(xx)*cos(3.*yy) + xx;};
+    auto x = dg::evaluate( func, g2d), y(x);
+    auto xg = dg::evaluate( func, g2d.global()), yg(xg);
     SECTION( "Window stencil")
     {
         auto stencil = dg::create::window_stencil( {3,3}, g2d, bc, bc);
@@ -44,6 +46,22 @@ TEST_CASE( "MPI stencil")
         auto stencilg = dg::create::window_stencil( {3,3}, g2d.global(), bc, bc);
         dg::blas2::stencil( dg::CSRSymvFilter(), stencilg, xg, yg);
 
+    }
+    SECTION("Test median filter")
+    {
+        auto stencil = dg::create::window_stencil( {3,3}, g2d, bc, bc);
+        dg::blas2::stencil( dg::CSRMedianFilter(), stencil, x, y);
+
+        auto stencilg = dg::create::window_stencil( {3,3}, g2d.global(), bc, bc);
+        dg::blas2::stencil( dg::CSRMedianFilter(), stencilg, xg, yg);
+    }
+    SECTION("Test switching median filter")
+    {
+        auto stencil = dg::create::window_stencil( {3,3}, g2d, bc, bc);
+        dg::blas2::stencil( dg::CSRSWMFilter<double>( 0.5), stencil, x, y);
+
+        auto stencilg = dg::create::window_stencil( {3,3}, g2d.global(), bc, bc);
+        dg::blas2::stencil( dg::CSRSWMFilter<double>( 0.5), stencilg, xg, yg);
     }
     // Compare local part of gy is same as y
     auto yl = dg::global2local( yg, g2d);

@@ -652,13 +652,17 @@ struct MPIDistMat
         dg::blas2::stencil( f, m_i, x.data(), y.data());
         // 3 wait for communication to finish
         m_g.global_gather_wait( recv_buffer);
-        // 4 compute and add outer points
+        // 4 compute outer points
         dg::blas2::stencil( f, m_o, recv_buffer, comp_buffer);
+        // 5 overwrite the outer rows: their rows in m_i are empty, so what
+        // f wrote there in step 2 is not part of the result (unlike symv,
+        // where an empty row adds 0, a filter like the median of no points
+        // has no meaningful value)
         unsigned size = comp_buffer.size();
         dg::blas2::detail::doParallelFor( SharedVectorTag(),
             []DG_DEVICE( unsigned i, const value_type* x,
                 const int* idx, value_type* y) {
-                y[idx[i]] += x[i];
+                y[idx[i]] = x[i];
             }, size, comp_buffer, m_scatter, y.data());
         // What we really need here is a sparse vector format
         // so we can fuse the symv with the scatter

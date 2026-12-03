@@ -97,6 +97,8 @@ DG_DEVICE real_type median( unsigned i, const int* row_offsets,
             const int* column_indices, Functor f, const real_type* x )
 {
     int n = row_offsets[i+1]-row_offsets[i];
+    if( n == 0)
+        return real_type(0);
     if( n == 3)
     {
         real_type p[3];
@@ -169,6 +171,7 @@ DG_DEVICE real_type median( unsigned i, const int* row_offsets,
  * \f$ \text{Median}(x) := \{ m : \sum_i \text{sgn}(x_i - m) = 0\} \f$
  * The Median is taken over all points contained
  * in the stencil given by the row and column indices. The matrix values are ignored.
+ * An empty row gives 0.
  * @sa dg::blas2::stencil dg::create::window_stencil
  */
 struct CSRMedianFilter
@@ -202,6 +205,10 @@ struct CSRMedianFilter
  the median absolute deviation and \f$ \alpha\f$ a constant.
  The Median is taken over all points contained
  in the stencil given by the row and column indices. The matrix values are ignored.
+ The point \f$ x_i\f$ is the middle entry of row \f$ i\f$, i.e. entry
+ <tt>n/2</tt> (rounded down) of its \f$ n\f$ entries. This is the centre of
+ \c dg::create::window_stencil with odd window sizes and makes the filter
+ work for MPI matrices. An empty row gives 0.
  @note Adaptive Switching Median Filter from Akkoul "A New Adaptive Switching Median Filter" IEEE Signal processing letters (2010)
  * @sa dg::blas2::stencil dg::create::window_stencil
  */
@@ -216,17 +223,25 @@ struct CSRSWMFilter
             const int* column_indices, const real_type* /*values*/,
             const real_type* x, real_type* y)
     {
+        const int n = row_offsets[i+1] - row_offsets[i];
+        if( n == 0)
+        {
+            y[i] = 0;
+            return;
+        }
+        // the centre point; x[i] would be the receive buffer for MPI matrices
+        const real_type xi = x[column_indices[row_offsets[i] + n/2]];
         real_type median = detail::median( i, row_offsets, column_indices,
             []DG_DEVICE(double x){return x;}, x);
         real_type amd = detail::median( i, row_offsets, column_indices,
             [median]DG_DEVICE(double x){return fabs(x-median);}, x);
 
-        if( fabs( x[i] - median) > m_alpha*amd)
+        if( fabs( xi - median) > m_alpha*amd)
         {
             y[i] = median;
         }
         else
-            y[i] = x[i];
+            y[i] = xi;
     }
     private:
     real_type m_alpha ;

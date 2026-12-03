@@ -37,10 +37,11 @@ TEST_CASE("Filter")
                 INFO( x[k]<<", ");
             INFO(x[k]<<"] is "<<result<<" ("<<medians[i-1]<<")");
             CHECK( result == medians[i-1]);
-            // x[0] is replaced by the median if it deviates by more than alpha*mad
+            // the middle entry x[i/2] is replaced by the median if it
+            // deviates by more than alpha*mad
             swm_filter( 0, row_offsets, &column_indices[0], &x[0], &x[0], &result);
-            double swm = fabs( x[0] - medians[i-1]) > alpha*mad[i-1] ?
-                medians[i-1] : x[0];
+            double swm = fabs( x[i/2] - medians[i-1]) > alpha*mad[i-1] ?
+                medians[i-1] : x[i/2];
             INFO( "Switching median is "<<result<<" ("<<swm<<")");
             CHECK( result == swm);
         }
