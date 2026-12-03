@@ -3,6 +3,8 @@
 #include <vector>
 #include <algorithm>
 #include <numeric>
+#include <limits>
+#include <thrust/host_vector.h>
 
 namespace dg
 {
@@ -214,33 +216,84 @@ value_type spmv_long_row( I b, I e, const I* RESTRICT A_idx,
     return v[0];
 }
 
-// Remembers whether the matrix has a row with more than CSR_LONG_ROW entries.
-// Without one the kernel runs the plain chain loop: the check per row made
-// it up to 1.5 times slower for matrices with one entry per row
-struct CSRCache_cpu
+// Partition of the rows of a csr matrix into blocks of consecutive short rows
+// (at most CSR_LONG_ROW entries each) and tiles of consecutive long rows.
+// Block b holds the rows blocks[2b] to blocks[2b+1], tile t the rows
+// tiles[2t] to tiles[2t+1]. A block has at most nnz_per_block entries (or one
+// row) and at most nnz_per_block rows, a tile at most tile_rows rows. The
+// partition depends only on the row offsets and does not change the order of
+// summation within a row, so all backends give the same bits.
+//
+// The GPU uses limited blocks and tiles as thread blocks (see
+// sparsematrix_gpu.cuh). The CPU passes no limits: a block is then a maximal
+// run of short rows and a tile a maximal run of long rows, so a matrix with
+// only short or only long rows is one loop over its rows, as fast as a plain
+// csr loop. Limited blocks made the serial loop 5-8% slower on small
+// matrices, and OpenMP splits the rows of each run.
+template<template<class> class Vector>
+struct CSRCache
 {
-    void forget(){ m_active = false;}
-    bool isUpToDate() const { return m_active;}
-    template<class I>
-    void update( size_t num_rows, const I* pos)
+    void forget()
     {
-        m_long_rows = false;
-        for( size_t i = 0; i < num_rows; i++)
-            if( pos[i+1] - pos[i] > CSR_LONG_ROW)
-            {
-                m_long_rows = true;
-                break;
-            }
-        m_active = true;
+        m_active = false;
+        m_blocks.clear();
+        m_tiles.clear();
     }
-    bool has_long_rows() const { return m_long_rows;}
+    bool isUpToDate() const { return m_active;}
+    // row_offsets has num_rows + 1 entries
+    template<class IVector>
+    void update( size_t num_rows, const IVector& row_offsets,
+        int nnz_per_block = std::numeric_limits<int>::max(),
+        int tile_rows = std::numeric_limits<int>::max())
+    {
+        m_active = true;
+        m_blocks.clear();
+        m_tiles.clear();
+        if( num_rows == 0) // row_offsets may be empty
+            return;
+        thrust::host_vector<int> h_pos( row_offsets.begin(),
+            row_offsets.begin() + num_rows + 1);
+        auto is_long = [&]( int r){ return h_pos[r+1] - h_pos[r] > CSR_LONG_ROW;};
+        std::vector<int> blocks, tiles;
+        int r = 0;
+        while( r < (int)num_rows)
+        {
+            const int r0 = r;
+            if( is_long( r0))
+            {
+                while( r < (int)num_rows && is_long( r) && r - r0 < tile_rows)
+                    r++;
+                tiles.push_back( r0);
+                tiles.push_back( r);
+            }
+            else
+            {
+                // at least one row, even if it has more entries, and at most
+                // nnz_per_block rows, so that empty rows end a block too
+                while( r < (int)num_rows && !is_long( r) && ( r == r0 ||
+                    ( h_pos[r+1] - h_pos[r0] <= nnz_per_block
+                    && r - r0 < nnz_per_block)))
+                    r++;
+                blocks.push_back( r0);
+                blocks.push_back( r);
+            }
+        }
+        m_blocks.assign( blocks.begin(), blocks.end());
+        m_tiles.assign( tiles.begin(), tiles.end());
+    }
+    const int* blocks() const { return thrust::raw_pointer_cast( m_blocks.data());}
+    size_t num_blocks() const { return m_blocks.size()/2;}
+    const int* tiles() const { return thrust::raw_pointer_cast( m_tiles.data());}
+    size_t num_tiles() const { return m_tiles.size()/2;}
+
     private:
-    bool m_active = false, m_long_rows = false;
+    bool m_active = false;
+    Vector<int> m_blocks, m_tiles;
 };
 
-template<bool long_rows, class I, class V, class value_type, class C1, class C2>
-void spmv_cpu_rows(
-    size_t A_num_rows,
+// rows [r0,r1) are short: one FMA chain per row in storage order
+template<class I, class V, class value_type, class C1, class C2>
+void spmv_cpu_short_rows( int r0, int r1,
     const I* RESTRICT A_pos , const I* RESTRICT A_idx, const V* RESTRICT  A_val,
     value_type alpha, value_type beta, const C1* RESTRICT x_ptr, C2* RESTRICT y_ptr
 )
@@ -248,69 +301,63 @@ void spmv_cpu_rows(
     if( beta == value_type(1))
     {
 //    #pragma omp for nowait
-        for(int i = 0; i < (int)A_num_rows; i++)
-        {
-            if constexpr( long_rows)
-            {
-                if( A_pos[i+1] - A_pos[i] > CSR_LONG_ROW)
-                {
-                    value_type temp = spmv_long_row( A_pos[i], A_pos[i+1],
-                        A_idx, A_val, alpha, x_ptr);
-                    y_ptr[i] = DG_FMA( beta, y_ptr[i], temp);
-                    continue;
-                }
-            }
+        for(int i = r0; i < r1; i++)
             for (int jj = A_pos[i]; jj < A_pos[i+1]; jj++)
             {
                 int j = A_idx[jj];
                 y_ptr[i] = DG_FMA( alpha*A_val[jj], x_ptr[j], y_ptr[i]);
             }
-        }
     }
     else
     {
 //    #pragma omp for nowait
-        for(int i = 0; i < (int)A_num_rows; i++)
+        for(int i = r0; i < r1; i++)
         {
             value_type temp = 0;
-            bool is_long = false;
-            if constexpr( long_rows)
+            for (int jj = A_pos[i]; jj < A_pos[i+1]; jj++)
             {
-                if( A_pos[i+1] - A_pos[i] > CSR_LONG_ROW)
-                {
-                    temp = spmv_long_row( A_pos[i], A_pos[i+1], A_idx, A_val,
-                        alpha, x_ptr);
-                    is_long = true;
-                }
+                int j = A_idx[jj];
+                temp = DG_FMA( alpha*A_val[jj], x_ptr[j], temp);
             }
-            if( !is_long)
-                for (int jj = A_pos[i]; jj < A_pos[i+1]; jj++)
-                {
-                    int j = A_idx[jj];
-                    temp = DG_FMA( alpha*A_val[jj], x_ptr[j], temp);
-                }
-
             // y is not read for beta == 0, so NaN or Inf in y are removed
             y_ptr[i] = beta == value_type(0) ? temp : DG_FMA( beta, y_ptr[i], temp);
         }
     }
 }
 
-//y = alpha A*x + beta y; cache must be up to date
+// rows [r0,r1) are long: partial sums, see spmv_long_row
 template<class I, class V, class value_type, class C1, class C2>
-void spmv_cpu_kernel(
-    const CSRCache_cpu& cache,
-    size_t A_num_rows, size_t /*A_num_cols*/, size_t /*A_nnz*/,
+void spmv_cpu_long_rows( int r0, int r1,
     const I* RESTRICT A_pos , const I* RESTRICT A_idx, const V* RESTRICT  A_val,
     value_type alpha, value_type beta, const C1* RESTRICT x_ptr, C2* RESTRICT y_ptr
 )
 {
-    if( cache.has_long_rows())
-        spmv_cpu_rows<true>( A_num_rows, A_pos, A_idx, A_val, alpha, beta,
-            x_ptr, y_ptr);
-    else
-        spmv_cpu_rows<false>( A_num_rows, A_pos, A_idx, A_val, alpha, beta,
-            x_ptr, y_ptr);
+//    #pragma omp for nowait
+    for(int i = r0; i < r1; i++)
+    {
+        value_type temp = spmv_long_row( A_pos[i], A_pos[i+1], A_idx, A_val,
+            alpha, x_ptr);
+        y_ptr[i] = beta == value_type(0) ? temp : DG_FMA( beta, y_ptr[i], temp);
+    }
+}
+
+//y = alpha A*x + beta y; cache must be up to date (without limits)
+template<template<class> class Vector, class I, class V, class value_type, class C1, class C2>
+void spmv_cpu_kernel(
+    const CSRCache<Vector>& cache,
+    size_t /*A_num_rows*/, size_t /*A_num_cols*/, size_t /*A_nnz*/,
+    const I* RESTRICT A_pos , const I* RESTRICT A_idx, const V* RESTRICT  A_val,
+    value_type alpha, value_type beta, const C1* RESTRICT x_ptr, C2* RESTRICT y_ptr
+)
+{
+    const int* blocks = cache.blocks();
+    const int* tiles = cache.tiles();
+    for( unsigned b = 0; b < cache.num_blocks(); b++)
+        spmv_cpu_short_rows( blocks[2*b], blocks[2*b+1], A_pos, A_idx, A_val,
+            alpha, beta, x_ptr, y_ptr);
+    for( unsigned t = 0; t < cache.num_tiles(); t++)
+        spmv_cpu_long_rows( tiles[2*t], tiles[2*t+1], A_pos, A_idx, A_val,
+            alpha, beta, x_ptr, y_ptr);
 }
 
 

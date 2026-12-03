@@ -368,7 +368,7 @@ struct SparseMatrix
         const auto* col_ptr = thrust::raw_pointer_cast( m_cols.data());
         const auto* val_ptr = thrust::raw_pointer_cast( m_vals.data());
         if( !m_cache.isUpToDate())
-            m_cache.update( m_num_rows, row_ptr);
+            m_cache.update( m_num_rows, m_row_offsets);
         detail::spmv_cpu_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
@@ -379,6 +379,9 @@ struct SparseMatrix
         const auto* row_ptr = thrust::raw_pointer_cast( m_row_offsets.data());
         const auto* col_ptr = thrust::raw_pointer_cast( m_cols.data());
         const auto* val_ptr = thrust::raw_pointer_cast( m_vals.data());
+        if( !m_cache.isUpToDate())
+            m_cache.update( m_num_rows, m_row_offsets,
+                detail::CSR_GPU_NNZ_PER_BLOCK, detail::CSR_GPU_TILE_ROWS);
         detail::spmv_gpu_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
     }
@@ -392,7 +395,7 @@ struct SparseMatrix
         if( !omp_in_parallel())
         {
             if( !m_cache.isUpToDate())
-                m_cache.update( m_num_rows, row_ptr);
+                m_cache.update( m_num_rows, m_row_offsets);
             #pragma omp parallel
             {
                 detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
@@ -404,7 +407,7 @@ struct SparseMatrix
         #pragma omp single
         {
             if( !m_cache.isUpToDate())
-                m_cache.update( m_num_rows, row_ptr);
+                m_cache.update( m_num_rows, m_row_offsets);
         }
         detail::spmv_omp_kernel( m_cache, m_num_rows, m_num_cols,
             m_vals.size(), row_ptr, col_ptr, val_ptr, alpha, beta, x, y);
@@ -685,15 +688,7 @@ struct SparseMatrix
     private:
     // The task of the cache is to keep performance information across multiple calls to
     // symv. The cache needs to forget said information any time the matrix changes
-    mutable std::conditional_t< std::is_same_v<policy, SerialTag>, detail::CSRCache_cpu,
-#if THRUST_DEVICE_SYSTEM==THRUST_DEVICE_SYSTEM_CUDA
-            detail::CSRCache_gpu>
-#elif THRUST_DEVICE_SYSTEM==THRUST_DEVICE_SYSTEM_OMP
-            detail::CSRCache_omp>
-#else
-            detail::CSRCache_cpu>
-#endif
-            m_cache;
+    mutable detail::CSRCache<Vector> m_cache;
 
     size_t m_num_rows = 0, m_num_cols = 0;
     Vector<Index> m_row_offsets, m_cols;
