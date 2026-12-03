@@ -59,15 +59,14 @@ dg::MIHMatrix_t<real_type> make_mpi_matrix(
     // we need to grab the entire row to ensure reproducibility (which is guaranteed by order of computations)
     // 3. Convert inner rows to local and move outer rows to vectors (invalidating them in inner)
     // 4. Use global columns vector to construct MPIGather
-    // 5. Use buffer index to construct local CooMat
+    // 5. Use buffer index to construct the outer matrix (with all local rows)
     int size;
     MPI_Comm_size( col_policy.communicator(), &size);
     if( size == 1)
     {
         return { global_cols,
                  dg::SparseMatrix<int, real_type, thrust::host_vector>{},
-                 MPIGather<thrust::host_vector>{},
-                 thrust::host_vector<int>{} };
+                 MPIGather<thrust::host_vector>{}};
     }
     int rank;
     MPI_Comm_rank( col_policy.communicator(), &rank);
@@ -88,11 +87,11 @@ dg::MIHMatrix_t<real_type> make_mpi_matrix(
         }
     }
 
-    // 2nd pass: distribute entries
+    // 2nd pass: distribute entries; both matrices get all rows, a row is
+    // empty in the matrix that does not compute it
     thrust::host_vector<std::array<int,2>> outer_col;
     thrust::host_vector<int> inner_row, inner_col, outer_row;
     thrust::host_vector<real_type> inner_val, outer_val;
-    thrust::host_vector<int> row_scatter;
     inner_row.push_back(0);
     outer_row.push_back(0);
     for(int i = 0; i < (int)A.num_rows(); i++)
@@ -110,16 +109,16 @@ dg::MIHMatrix_t<real_type> make_mpi_matrix(
                 inner_val.push_back( A.values()[jj]);
             }
         }
+        int length = A.row_offsets()[i+1] - A.row_offsets()[i];
         if( global_row[i] == 1)
         {
-            row_scatter.push_back(i);
-            int old_end = outer_row.back();
-            outer_row.push_back( old_end + A.row_offsets()[i+1] - A.row_offsets()[i]);
+            outer_row.push_back( outer_row[i] + length);
             inner_row.push_back( inner_row[i]);
         }
         else
         {
-            inner_row.push_back( inner_row[i] + A.row_offsets()[i+1] - A.row_offsets()[i]);
+            outer_row.push_back( outer_row[i]);
+            inner_row.push_back( inner_row[i] + length);
         }
     }
     // 3. Now make MPI Gather object
@@ -131,10 +130,10 @@ dg::MIHMatrix_t<real_type> make_mpi_matrix(
     MPIGather<thrust::host_vector> mpi_gather( gather_map,
             col_policy.communicator());
 
-    dg::SparseMatrix<int, real_type, thrust::host_vector> outer( outer_row.size()-1,
+    dg::SparseMatrix<int, real_type, thrust::host_vector> outer( A.num_rows(),
             mpi_gather.buffer_size(), outer_row, lColIdx, outer_val);
 
-    return { inner, outer, mpi_gather, row_scatter};
+    return { inner, outer, mpi_gather};
 }
 
 

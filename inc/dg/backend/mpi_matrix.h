@@ -80,6 +80,11 @@ M v = (M_i + M_o) v = (M_{i} + R_o\cdot G_o) v
  communication.
 This enables the implementation of overlapping communication and computation
 which is done in the \c dg::MPIDistMat and \c dg::MPISparseBlockMat classes.
+A row that needs an element of another process belongs entirely to \f$ M_o\f$,
+so that each row is summed in the same order on any number of processes. In
+\c dg::MPIDistMat both \f$ M_i\f$ and \f$ M_o\f$ have all local rows, and
+each row is empty in one of them; most rows of \f$ M_o\f$ are empty, which
+\c dg::SparseMatrix skips.
 \subsection mpi_create Creation
 You can create a row-distributed MPI matrix given its local parts on each
 process with local row and global column indices by our \c dg::make_mpi_matrix
@@ -372,27 +377,23 @@ auto make_mpi_sparseblockmat( // not actually communicating
         CooSparseBlockMat<real_type, thrust::host_vector>>{ inner, outer, mpi_gather};
 }
 
-/*
-// ///@cond
-// namespace detail
-// {
-// // A combined Symv with a scatter of rows
-// // Not good for cuda if number of columns is high so can be removed
-// struct CSRSymvScatterFilter
-// {
-//     template<class real_type>
-//     DG_DEVICE
-//     void operator()( unsigned i, const int* scatter, const int* row_offsets,
-//             const int* column_indices, const real_type* values,
-//             const real_type* x, real_type* y)
-//     {
-//         for( int k=row_offsets[i]; k<row_offsets[i+1]; k++)
-//             y[scatter[i]] += x[column_indices[k]]*values[k];
-//     }
-// };
-// }// namespace detail
-// /// @endcond
-*/
+///@cond
+namespace detail
+{
+// Calls a csr stencil functor only on the non-empty rows of a matrix
+template<class Functor>
+struct CSRNonEmptyRowsFilter
+{
+    Functor f;
+    template<class I, class ...Pointers>
+    DG_DEVICE void operator()( unsigned i, const I* row_offsets, Pointers... ps)
+    {
+        if( row_offsets[i] != row_offsets[i+1])
+            f( i, row_offsets, ps...);
+    }
+};
+}// namespace detail
+///@endcond
 ///@cond
 ///Type of distribution of MPI distributed matrices
 enum dist_type
@@ -435,30 +436,22 @@ struct MPIDistMat
     template< template<class> class V, class LI, class LO>
     friend struct MPIDistMat; // enable copy
     /**
-    * @brief Constructor
+    * @brief Constructor (see \ref mpi_row_col)
     *
     * @param inside The local matrix for the inner elements
-    * @param outside A local matrix for the elements from other processes
+    * @param outside The local matrix for the elements from other processes,
+    * with as many rows as \c inside
     * @param mpi_gather The communication object needs to gather values across
     * processes. The \c global_gather_init(), \c global_gather_wait(), \c
     * buffer_size() and \c isCommunicating() member functions are called If \c
     * !isCommunicating() the gather functions won't be called and only the
     * inner matrix is applied.
-    * @param scatter Row \c i of \c outside is added to row \c scatter[i] of
-    * the result vector (size <tt>outside.num_rows()</tt>)
-    * @note This is needed is because <tt>blas2::symv( m_o, buffer, y);</tt>
-    * currently initializes all elements in \c y with zero and therefore would
-    * overwrite the result from <tt>blas2::symv( m_i, x, y)</tt>. We therefore
-    * need to allocate a small computational buffer and compute
-    * <tt>blas2::symv( m_o, buffer, result_buffer)</tt> followed by a
-    * scattering of values inside \c result_buffer into \c y
     */
     MPIDistMat( const LocalMatrixInner& inside,
                 const LocalMatrixOuter& outside,
-                const MPIGather<Vector>& mpi_gather,
-                const Vector<int>& scatter
+                const MPIGather<Vector>& mpi_gather
                 )
-    : m_i(inside), m_o(outside), m_g(mpi_gather), m_scatter(scatter),
+    : m_i(inside), m_o(outside), m_g(mpi_gather),
       m_dist( row_dist), m_comm(mpi_gather.communicator()) { }
 
     /**
@@ -515,9 +508,6 @@ struct MPIDistMat
     ///@brief Read access to the MPI Communicator
     MPI_Comm communicator() const{ return m_comm;}
 
-    ///@brief Read access to the \c scatter parameter of the constructor
-    const Vector<int>& scatter() const {return m_scatter;}
-
     /**
     * @brief Matrix Vector product
     *
@@ -569,9 +559,7 @@ struct MPIDistMat
 
         using value_type = dg::get_value_type<ContainerType1>;
         m_recv_buffer.template set<value_type>( m_g.buffer_size());
-        m_comp_buffer.template set<value_type>( m_o.num_rows());
         auto& recv_buffer = m_recv_buffer.template get<value_type>();
-        auto& comp_buffer = m_comp_buffer.template get<value_type>();
 
         // 1 initiate communication
         m_g.global_gather_init( x.data(), recv_buffer);
@@ -579,25 +567,8 @@ struct MPIDistMat
         dg::blas2::symv( m_i, x.data(), y.data());
         // 3 wait for communication to finish
         m_g.global_gather_wait( recv_buffer);
-        if( comp_buffer.size() > 0)
-        {
-            // 4 compute and add outer points
-            dg::blas2::symv( m_o, recv_buffer, comp_buffer);
-            unsigned size = comp_buffer.size();
-            dg::blas2::detail::doParallelFor( SharedVectorTag(),
-                []DG_DEVICE( unsigned i, const value_type* x,
-                    const int* idx, value_type* y) {
-                    y[idx[i]] += x[i];
-                }, size, comp_buffer, m_scatter, y.data());
-            // What we need is a fused symv + scatter:
-            // Something like
-            // dg::blas2::parallel_for( detail::CSRSymvScatterFilter(),
-            //        m_o.num_rows, m_scatter, m_o.row_offsets,
-            //        m_o.column_indices, m_o.values, recv_buffer, y.data());
-            // parallel_for is quite slow for ds_mpit because 50 entries per row
-            // TODO A variant of the SparseMatrix kernels that adds each row
-            // sum to y[m_scatter[i]] would save the comp_buffer round trip
-        }
+        // 4 add outer points (inner rows are empty in m_o)
+        dg::blas2::symv( value_type(1), m_o, recv_buffer, value_type(1), y.data());
     }
 
     /// Stencil computations
@@ -642,31 +613,20 @@ struct MPIDistMat
 
         using value_type = dg::get_value_type<ContainerType1>;
         m_recv_buffer.template set<value_type>( m_g.buffer_size());
-        m_comp_buffer.template set<value_type>( m_o.num_rows());
         auto& recv_buffer = m_recv_buffer.template get<value_type>();
-        auto& comp_buffer = m_comp_buffer.template get<value_type>();
 
         // 1 initiate communication
         m_g.global_gather_init( x.data(), recv_buffer);
-        // 2 compute inner points
+        // 2 compute inner points (also on the outer rows, see 4)
         dg::blas2::stencil( f, m_i, x.data(), y.data());
         // 3 wait for communication to finish
         m_g.global_gather_wait( recv_buffer);
-        // 4 compute outer points
-        dg::blas2::stencil( f, m_o, recv_buffer, comp_buffer);
-        // 5 overwrite the outer rows: their rows in m_i are empty, so what
-        // f wrote there in step 2 is not part of the result (unlike symv,
-        // where an empty row adds 0, a filter like the median of no points
-        // has no meaningful value)
-        unsigned size = comp_buffer.size();
-        dg::blas2::detail::doParallelFor( SharedVectorTag(),
-            []DG_DEVICE( unsigned i, const value_type* x,
-                const int* idx, value_type* y) {
-                y[idx[i]] = x[i];
-            }, size, comp_buffer, m_scatter, y.data());
-        // What we really need here is a sparse vector format
-        // so we can fuse the symv with the scatter
-        // OR y += Ax
+        // 4 compute outer points on the non-empty rows of m_o; they
+        // overwrite what f wrote there in step 2, where these rows are empty
+        // in m_i (unlike symv, where an empty row adds 0, a filter like the
+        // median of no points has no meaningful value)
+        dg::blas2::stencil( detail::CSRNonEmptyRowsFilter<Functor>{f}, m_o,
+            recv_buffer, y.data());
     }
 
     private:
