@@ -215,6 +215,14 @@ static constexpr int CSR_PARTIAL_SUMS = 32;
 // CSREmptyRows) and scatters the result back to the full rows in one merged
 // kernel. With fewer empty rows the index read per row costs more than
 // skipping saves, and the compact rows are the rows.
+// This is the way PETSc and Hypre handle the MPI outer matrix as well but SpMV
+// kernel libraries like cusparse, Ginkgo or Magma-sparse do not. If we ever
+// want to use those again, the way back is to split the compact spmv kernel
+// from the scatter operation again (like our MPI matrix did before), but now
+// handled by the Sparsematrix class instead of in MPIDistMat. The main
+// advantage of our own implementation is of course the reproducibility
+// guarantee across all backends that none of the aforementioned libraries
+// have.
 //
 // The GPU uses limited tiles as thread blocks (see sparsematrix_gpu.cuh).
 // The CPU passes no limits: a tile is then a maximal run of short or of long

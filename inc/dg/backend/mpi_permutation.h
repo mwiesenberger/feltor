@@ -25,21 +25,13 @@ bool is_communicating(
     const std::map<int,MessageType>& messages,
     MPI_Comm comm)
 {
-    int comm_size;
-    MPI_Comm_size( comm, &comm_size);
-    thrust::host_vector<int> sendTo( comm_size, 0 );
-    thrust::host_vector<int> global( comm_size*comm_size);
+    int rank;
+    MPI_Comm_rank( comm, &rank);
+    int isCommunicating = 0;
     for( auto& send : messages)
-        sendTo[send.first] = 1; // just indicate that a message is being sent
-    // everyone knows howmany messages everyone is sending
-    MPI_Allgather( sendTo.data(), comm_size, MPI_INT,
-                   global.data(), comm_size, MPI_INT,
-                   comm);
-    bool isCommunicating = false;
-    for( int i=0; i<comm_size; i++)
-        for( int k=0; k<comm_size; k++)
-            if( k != i and global[i*comm_size+k] != 0)
-                isCommunicating = true;
+        if( send.first != rank)
+            isCommunicating = 1;
+    MPI_Allreduce( MPI_IN_PLACE, &isCommunicating, 1, MPI_INT, MPI_MAX, comm);
     return isCommunicating;
 }
 ///@endcond
@@ -52,7 +44,7 @@ bool is_communicating(
  *
  * This happens in two communication phases (find more details in 
  * \ref mpi_dist_gather)
- *  -# Call \c MPI_Allgather with given communicator to setup the
+ *  -# Call \c MPI_Alltoall with given communicator to setup the
  *  communication pattern among processes
  *  -# Call \c MPI_Alltoallv to send the actual messages.
  *
@@ -92,22 +84,21 @@ std::map<int,MessageType> mpi_permute(
     MPI_Comm comm)
 {
     // I think this function is fairly intuitive to understand which is good
-    int rank, comm_size;
-    MPI_Comm_rank( comm, &rank);
+    int comm_size;
     MPI_Comm_size( comm, &comm_size);
     thrust::host_vector<int> sendTo( comm_size, 0 ), recvFrom( comm_size, 0);
-    thrust::host_vector<int> global( comm_size*comm_size);
     auto flat_vals = detail::flatten_values( messages);
     for( auto& send : flat_vals)
     {
         sendTo[send.first] = send.second.size();
     }
-    // everyone knows howmany messages everyone is sending
-    MPI_Allgather( sendTo.data(), comm_size, MPI_INT,
-                   global.data(), comm_size, MPI_INT,
-                   comm);
-    for( int i=0; i<comm_size; i++)
-        recvFrom[i] = global[i*comm_size+rank];
+    // every process learns how much every other process sends to it
+    // This is the "personalized exchange" (PEX) protocol in Hoefler, Siebert,
+    // Lumsdaine "Scalable Communication Protocols for Dynamic Sparse Data
+    // Exchange", PPoPP 2010; its O(comm_size) memory and time per process
+    // could be avoided with their NBX protocol (MPI_Issend + MPI_Ibarrier)
+    MPI_Alltoall( sendTo.data(), 1, MPI_INT,
+                  recvFrom.data(), 1, MPI_INT, comm);
     // Now we can use Alltoallv to send
     thrust::host_vector<int> accS( comm_size), accR(comm_size);
     thrust::exclusive_scan( sendTo.begin(), sendTo.end(), accS.begin());
